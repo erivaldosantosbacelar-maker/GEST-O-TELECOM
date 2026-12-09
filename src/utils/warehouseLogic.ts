@@ -128,13 +128,33 @@ export function fromDateTimeLocalInput(val: string, fallbackIso?: string): strin
 export function parseFlexibleDateToISO(raw: string): string {
   const s = raw.trim();
   if (!s) return '';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  const br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+
+  // ISO date or timestamp (extract YYYY-MM-DD directly without UTC day shift)
+  const isoPrefix = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(s);
+  if (isoPrefix) {
+    return `${isoPrefix[1]}-${isoPrefix[2]}-${isoPrefix[3]}`;
+  }
+
+  // Brazilian / European DD/MM/YYYY, DD-MM-YYYY, or DD.MM.YYYY (with optional trailing time)
+  const br = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})(?:\s.*)?$/.exec(s);
   if (br) {
     const day = br[1].padStart(2, '0');
     const month = br[2].padStart(2, '0');
     return `${br[3]}-${month}-${day}`;
   }
+
+  // Excel numeric date serial (days since 1899-12-30)
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const serial = Number(s);
+    if (serial >= 20000 && serial <= 80000) {
+      const utcMs = Math.round((serial - 25569) * 86400000);
+      const d = new Date(utcMs);
+      if (!Number.isNaN(d.getTime())) {
+        return d.toISOString().slice(0, 10);
+      }
+    }
+  }
+
   const d = new Date(s);
   if (!Number.isNaN(d.getTime())) return toLocalDateStr(d.toISOString());
   return '';
@@ -964,9 +984,359 @@ export function applyInventarioAdjustments(
 
 // --- Spreadsheet Import / Merge ---
 
-function getCol(rowMap: Record<string, unknown>, aliases: string[], fallback = ''): string {
+export interface ImportFieldSpec {
+  field: string;
+  label: string;
+  aliases: string[];
+  required?: boolean;
+}
+
+export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
+  produtos: [
+    {
+      field: 'sku',
+      label: 'Código / SKU',
+      required: true,
+      aliases: [
+        'sku',
+        'codigo',
+        'cod',
+        'codmaterial',
+        'codproduto',
+        'codigomaterial',
+        'codigodomaterial',
+        'codigoproduto',
+        'codigodoproduto',
+        'codigointerno',
+        'codinterno',
+        'cdmaterial',
+        'cdproduto',
+        'referencia',
+        'ref',
+        'partnumber',
+      ],
+    },
+    {
+      field: 'codigoBarras',
+      label: 'Código de barras / EAN',
+      aliases: [
+        'codigobarras',
+        'codigodebarras',
+        'ean',
+        'ean13',
+        'gtin',
+        'barcode',
+        'barras',
+        'codbarras',
+      ],
+    },
+    {
+      field: 'nome',
+      label: 'Nome / Descrição',
+      required: true,
+      aliases: [
+        'nome',
+        'material',
+        'produto',
+        'descricao',
+        'nomematerial',
+        'nomeproduto',
+        'descricaomaterial',
+        'descricaoproduto',
+        'dsmaterial',
+        'dsproduto',
+        'nmmaterial',
+        'nmproduto',
+        'item',
+      ],
+    },
+    {
+      field: 'categoria',
+      label: 'Categoria',
+      aliases: ['categoria', 'grupo', 'tipo', 'familia', 'classe'],
+    },
+    {
+      field: 'unidade',
+      label: 'Unidade',
+      aliases: ['unidade', 'un', 'medida', 'und', 'unid', 'um', 'unidademedida'],
+    },
+    {
+      field: 'estoque',
+      label: 'Estoque atual',
+      aliases: [
+        'estoque',
+        'estoqueatual',
+        'quantidade',
+        'qtd',
+        'saldo',
+        'saldoatual',
+        'qtdatual',
+        'qtestoque',
+      ],
+    },
+    {
+      field: 'minimo',
+      label: 'Estoque mínimo',
+      aliases: ['minimo', 'estoqueminimo', 'qtdminima', 'saldominimo', 'qtminima'],
+    },
+    {
+      field: 'preco',
+      label: 'Preço unitário',
+      aliases: ['preco', 'precounitario', 'valor', 'valorunitario', 'custo', 'custounitario'],
+    },
+    {
+      field: 'local',
+      label: 'Localização',
+      aliases: ['local', 'localizacao', 'prateleira', 'endereco', 'almoxarifado', 'posicao'],
+    },
+    {
+      field: 'lote',
+      label: 'Lote / CA',
+      aliases: ['lote', 'batch', 'ca', 'loteca'],
+    },
+    {
+      field: 'validade',
+      label: 'Validade',
+      aliases: ['validade', 'vencimento', 'datavalidade', 'datadevalidade', 'datavencimento'],
+    },
+    {
+      field: 'dataCadastro',
+      label: 'Data de cadastro',
+      aliases: ['datacadastro', 'datadecadastro', 'cadastro', 'criadoem', 'dtcadastro', 'data'],
+    },
+    {
+      field: 'id',
+      label: 'ID interno (opcional)',
+      aliases: ['id', 'idproduto', 'idmaterial', 'uuid'],
+    },
+  ],
+  colaboradores: [
+    {
+      field: 'matricula',
+      label: 'Matrícula',
+      required: true,
+      aliases: [
+        'matricula',
+        'nrmatricula',
+        'nummatricula',
+        'numeromatricula',
+        'matriculafuncional',
+        'matriculafuncionario',
+        'cracha',
+        'mat',
+        'chapa',
+        're',
+        'funcional',
+        'registro',
+        'codigocolaborador',
+        'codcolaborador',
+        'codigofuncionario',
+        'codfuncionario',
+        'cdfuncionario',
+        'cdcolaborador',
+        'codigo',
+      ],
+    },
+    {
+      field: 'nome',
+      label: 'Nome completo',
+      required: true,
+      aliases: [
+        'nome',
+        'nomecompleto',
+        'colaborador',
+        'funcionario',
+        'nomecolaborador',
+        'nomefuncionario',
+        'nmcolaborador',
+        'nmfuncionario',
+        'empregado',
+      ],
+    },
+    {
+      field: 'setor',
+      label: 'Setor / Departamento',
+      aliases: [
+        'setor',
+        'departamento',
+        'area',
+        'centrocusto',
+        'lotacao',
+        'secao',
+        'divisao',
+        'unidade',
+      ],
+    },
+    {
+      field: 'cargo',
+      label: 'Cargo / Função',
+      aliases: ['cargo', 'funcao', 'ocupacao', 'atividade', 'posto'],
+    },
+    {
+      field: 'contato',
+      label: 'Contato / Telefone',
+      aliases: ['contato', 'telefone', 'telefonewhatsapp', 'celular', 'fone', 'whatsapp', 'ramal', 'email'],
+    },
+    {
+      field: 'status',
+      label: 'Status',
+      aliases: ['status', 'situacao', 'ativo', 'estadocolaborador', 'stcolaborador'],
+    },
+    {
+      field: 'dataCadastro',
+      label: 'Data de cadastro',
+      aliases: [
+        'datacadastro',
+        'datadecadastro',
+        'cadastro',
+        'admissao',
+        'dataadmissao',
+        'dtadmissao',
+        'dtcadastro',
+        'data',
+      ],
+    },
+    {
+      field: 'id',
+      label: 'ID interno (opcional)',
+      aliases: ['id', 'idcolaborador', 'idfuncionario', 'uuid'],
+    },
+  ],
+  fornecedores: [
+    {
+      field: 'cnpj',
+      label: 'CNPJ / CPF',
+      required: true,
+      aliases: ['cnpj', 'cpfcnpj', 'cnpjcpf', 'documento', 'nrcnpj', 'inscricao'],
+    },
+    {
+      field: 'nome',
+      label: 'Razão social / Nome',
+      required: true,
+      aliases: [
+        'nome',
+        'razaosocial',
+        'nomefantasia',
+        'fornecedor',
+        'empresa',
+        'nomefornecedor',
+        'nmfornecedor',
+      ],
+    },
+    {
+      field: 'categoria',
+      label: 'Categoria',
+      aliases: ['categoria', 'segmento', 'ramo', 'grupo'],
+    },
+    {
+      field: 'contato',
+      label: 'Pessoa de contato',
+      aliases: ['contato', 'vendedor', 'responsavel', 'representante'],
+    },
+    {
+      field: 'telefone',
+      label: 'Telefone',
+      aliases: ['telefone', 'fone', 'celular', 'whatsapp', 'telefonewhatsapp', 'tel'],
+    },
+    {
+      field: 'email',
+      label: 'E-mail',
+      aliases: ['email', 'mail', 'correio'],
+    },
+    {
+      field: 'site',
+      label: 'Site / Loja online',
+      aliases: ['site', 'website', 'url', 'loja', 'lojaonline'],
+    },
+    {
+      field: 'dataCadastro',
+      label: 'Data de cadastro',
+      aliases: ['datacadastro', 'datadecadastro', 'cadastro', 'dtcadastro', 'data'],
+    },
+    {
+      field: 'id',
+      label: 'ID interno (opcional)',
+      aliases: ['id', 'idfornecedor', 'uuid'],
+    },
+  ],
+};
+
+function stripDbPrefix(normKey: string): string {
+  return normKey.replace(/^(?:nr|nu|nm|no|ds|de|dt|vl|qt|st|fl|tb)/, '');
+}
+
+export function detectImportColumnMap(
+  headers: string[],
+  target: ImportTarget
+): Record<string, string> {
+  const specs = IMPORT_FIELD_SPECS[target];
+  const map: Record<string, string> = {};
+  const usedHeaders = new Set<string>();
+  const normHeaders = headers.map((h) => ({
+    raw: h,
+    norm: normalizeKey(h),
+    stripped: stripDbPrefix(normalizeKey(h)),
+  }));
+
+  // Pass 1: exact normalized alias priority match
+  for (const spec of specs) {
+    let matched = '';
+    for (const alias of spec.aliases) {
+      const hit = normHeaders.find(
+        (h) => !usedHeaders.has(h.raw) && h.norm === alias
+      );
+      if (hit) {
+        matched = hit.raw;
+        break;
+      }
+    }
+    if (matched) {
+      map[spec.field] = matched;
+      usedHeaders.add(matched);
+    }
+  }
+
+  // Pass 2: prefix-stripped SQL/ERP headers (e.g. NR_MATRICULA, NM_COLABORADOR)
+  for (const spec of specs) {
+    if (map[spec.field]) continue;
+    let matched = '';
+    for (const alias of spec.aliases) {
+      const hit = normHeaders.find(
+        (h) => !usedHeaders.has(h.raw) && h.stripped && h.stripped === alias
+      );
+      if (hit) {
+        matched = hit.raw;
+        break;
+      }
+    }
+    if (matched) {
+      map[spec.field] = matched;
+      usedHeaders.add(matched);
+    }
+  }
+
+  return map;
+}
+
+function readMappedCell(
+  row: Record<string, unknown>,
+  normRow: Record<string, unknown>,
+  columnName: string | undefined,
+  aliases: string[],
+  fallback = ''
+): string {
+  if (columnName !== undefined) {
+    if (!columnName) return fallback;
+    const val = row[columnName];
+    if (val !== undefined && val !== null) {
+      const s = String(val).trim();
+      return s !== '' ? s : fallback;
+    }
+    return fallback;
+  }
+
   for (const key of aliases) {
-    const val = rowMap[key];
+    const val = normRow[key];
     if (val !== undefined && val !== null && String(val).trim() !== '') {
       return String(val).trim();
     }
@@ -974,71 +1344,115 @@ function getCol(rowMap: Record<string, unknown>, aliases: string[], fallback = '
   return fallback;
 }
 
+function mapImportedStatus(rawValue: string): 'Ativo' | 'Inativo' {
+  const norm = normalizeText(rawValue);
+  if (
+    norm === 'inativo' ||
+    norm === 'desligado' ||
+    norm === 'demitido' ||
+    norm === 'afastado' ||
+    norm === 'bloqueado' ||
+    norm === '0' ||
+    norm === 'nao' ||
+    norm === 'n' ||
+    norm === 'false'
+  ) {
+    return 'Inativo';
+  }
+  return 'Ativo';
+}
+
 export function mapImportedRows(
   rawList: Record<string, unknown>[],
-  target: ImportTarget
+  target: ImportTarget,
+  columnMap?: Record<string, string>
 ): ImportedRow[] {
   const mapped: ImportedRow[] = [];
-  const today = todayISODate();
+  if (!rawList.length) return mapped;
 
-  rawList.forEach((row, idx) => {
+  const detectedMap =
+    columnMap ??
+    detectImportColumnMap(
+      Array.from(
+        new Set(
+          rawList.flatMap((r) => (r && typeof r === 'object' ? Object.keys(r) : []))
+        )
+      ),
+      target
+    );
+
+  const specs = Object.fromEntries(
+    IMPORT_FIELD_SPECS[target].map((s) => [s.field, s.aliases])
+  );
+
+  rawList.forEach((row) => {
     if (!row || typeof row !== 'object') return;
     const norm: Record<string, unknown> = {};
     Object.keys(row).forEach((k) => {
       norm[normalizeKey(k)] = row[k];
     });
 
+    const getField = (field: string, fallback = '') =>
+      readMappedCell(row, norm, detectedMap[field], specs[field] ?? [], fallback);
+
     if (target === 'produtos') {
-      const nome = getCol(norm, ['nome', 'material', 'produto', 'descricao', 'item']);
+      const nome = getField('nome');
       if (!nome) return;
-      const rawCad = getCol(norm, ['datacadastro', 'cadastro', 'data', 'criadoem'], '');
-      const rawVal = getCol(norm, ['validade', 'vencimento', 'datavalidade'], '');
+      const rawId = getField('id');
+      const rawCad = getField('dataCadastro');
+      const rawVal = getField('validade');
+      const rawEstoque = getField('estoque', '0');
+      const rawMinimo = getField('minimo', '5');
+      const rawPreco = getField('preco', '0');
       const item: NewProdutoRow = {
-        sku: getCol(
-          norm,
-          ['sku', 'codigo', 'cod', 'referencia'],
-          `MAT-${String(idx + 1).padStart(3, '0')}`
-        ),
-        codigoBarras: getCol(norm, ['codigobarras', 'ean', 'ean13', 'barcode', 'gtin'], ''),
+        ...(rawId ? { id: rawId } : {}),
+        sku: getField('sku'),
+        codigoBarras: getField('codigoBarras'),
         nome,
-        categoria: getCol(norm, ['categoria', 'grupo', 'tipo'], 'Geral'),
-        unidade: getCol(norm, ['unidade', 'un', 'medida', 'und'], 'UN').toUpperCase(),
-        estoque: Math.max(0, parseNumberBR(getCol(norm, ['estoque', 'quantidade', 'qtd', 'saldo'], '0'))),
-        minimo: Math.max(0, parseNumberBR(getCol(norm, ['minimo', 'estoqueminimo', 'qtdminima'], '5'), 5)),
-        preco: Math.max(0, parseNumberBR(getCol(norm, ['preco', 'precounitario', 'valor', 'custo'], '0'))),
-        local: getCol(norm, ['local', 'localizacao', 'prateleira', 'endereco'], ''),
-        lote: getCol(norm, ['lote', 'batch'], ''),
+        categoria: getField('categoria', 'Geral'),
+        unidade: getField('unidade', 'UN'),
+        estoque: Math.max(0, parseNumberBR(rawEstoque, 0)),
+        minimo: Math.max(0, parseNumberBR(rawMinimo, 5)),
+        preco: Math.max(0, parseNumberBR(rawPreco, 0)),
+        local: getField('local'),
+        lote: getField('lote'),
         validade: parseFlexibleDateToISO(rawVal),
-        dataCadastro: parseFlexibleDateToISO(rawCad) || today,
+        dataCadastro: parseFlexibleDateToISO(rawCad),
       };
       mapped.push(item);
     } else if (target === 'colaboradores') {
-      const nome = getCol(norm, ['nome', 'colaborador', 'funcionario', 'nomecompleto']);
+      const nome = getField('nome');
       if (!nome) return;
-      const rawStatus = normalizeText(getCol(norm, ['status', 'situacao'], 'Ativo'));
-      const rawCad = getCol(norm, ['datacadastro', 'cadastro', 'admissao', 'data'], '');
+      const rawId = getField('id');
+      const rawCad = getField('dataCadastro');
+      const rawStatus = getField('status', 'Ativo');
       const item: NewColaboradorRow = {
-        matricula: getCol(norm, ['matricula', 'registro', 'codigo', 'id'], String(1000 + idx)),
+        ...(rawId ? { id: rawId } : {}),
+        matricula: getField('matricula'),
         nome,
-        setor: getCol(norm, ['setor', 'departamento', 'area', 'centrocusto'], 'Operacional'),
-        cargo: getCol(norm, ['cargo', 'funcao'], 'Colaborador'),
-        contato: getCol(norm, ['contato', 'telefone', 'celular', 'email'], ''),
-        status: rawStatus === 'inativo' ? 'Inativo' : 'Ativo',
-        dataCadastro: parseFlexibleDateToISO(rawCad) || today,
+        setor: getField('setor', 'Operacional'),
+        cargo: getField('cargo', 'Colaborador'),
+        contato: getField('contato'),
+        status: mapImportedStatus(rawStatus),
+        dataCadastro: parseFlexibleDateToISO(rawCad),
       };
       mapped.push(item);
     } else if (target === 'fornecedores') {
-      const nome = getCol(norm, ['nome', 'razaosocial', 'nomefantasia', 'fornecedor', 'empresa']);
+      const nome = getField('nome');
       if (!nome) return;
-      const rawCad = getCol(norm, ['datacadastro', 'cadastro', 'data'], '');
+      const rawId = getField('id');
+      const rawCad = getField('dataCadastro');
+      const rawSite = getField('site');
       const item: NewFornecedorRow = {
-        cnpj: getCol(norm, ['cnpj', 'cpfcnpj', 'documento'], 'Não informado'),
+        ...(rawId ? { id: rawId } : {}),
+        cnpj: getField('cnpj', 'Não informado'),
         nome,
-        categoria: getCol(norm, ['categoria', 'segmento', 'ramo'], 'Geral'),
-        contato: getCol(norm, ['contato', 'vendedor', 'responsavel'], ''),
-        telefone: getCol(norm, ['telefone', 'fone', 'celular', 'whatsapp'], ''),
-        email: getCol(norm, ['email', 'mail'], ''),
-        dataCadastro: parseFlexibleDateToISO(rawCad) || today,
+        categoria: getField('categoria', 'Geral'),
+        contato: getField('contato'),
+        telefone: getField('telefone'),
+        email: getField('email'),
+        ...(rawSite ? { site: rawSite } : {}),
+        dataCadastro: parseFlexibleDateToISO(rawCad),
       };
       mapped.push(item);
     }
@@ -1066,18 +1480,26 @@ export function mergeImportedRows(
       if (item.categoria && !categorias.includes(item.categoria)) {
         categorias.push(item.categoria);
       }
+      const cleanSku = item.sku.trim().toLowerCase();
       const existingIdx = produtos.findIndex(
-        (p) => p.sku.toLowerCase() === item.sku.toLowerCase()
+        (p) =>
+          (item.id && p.id === item.id) ||
+          (cleanSku !== '' && p.sku.trim().toLowerCase() === cleanSku)
       );
       if (existingIdx >= 0) {
         if (upsert) {
-          produtos[existingIdx] = { ...produtos[existingIdx], ...item };
+          produtos[existingIdx] = {
+            ...produtos[existingIdx],
+            ...item,
+            id: item.id || produtos[existingIdx].id,
+            dataCadastro: item.dataCadastro || produtos[existingIdx].dataCadastro,
+          };
           atualizados++;
         } else {
           ignorados++;
         }
       } else {
-        produtos.push({ id: genId('P'), ...item });
+        produtos.push({ ...item, id: item.id || genId('P') });
         inseridos++;
       }
     });
@@ -1095,18 +1517,26 @@ export function mergeImportedRows(
       if (item.setor && !setores.includes(item.setor)) {
         setores.push(item.setor);
       }
+      const cleanMat = item.matricula.trim().toLowerCase();
       const existingIdx = colaboradores.findIndex(
-        (c) => c.matricula.toLowerCase() === item.matricula.toLowerCase()
+        (c) =>
+          (item.id && c.id === item.id) ||
+          (cleanMat !== '' && c.matricula.trim().toLowerCase() === cleanMat)
       );
       if (existingIdx >= 0) {
         if (upsert) {
-          colaboradores[existingIdx] = { ...colaboradores[existingIdx], ...item };
+          colaboradores[existingIdx] = {
+            ...colaboradores[existingIdx],
+            ...item,
+            id: item.id || colaboradores[existingIdx].id,
+            dataCadastro: item.dataCadastro || colaboradores[existingIdx].dataCadastro,
+          };
           atualizados++;
         } else {
           ignorados++;
         }
       } else {
-        colaboradores.push({ id: genId('C'), ...item });
+        colaboradores.push({ ...item, id: item.id || genId('C') });
         inseridos++;
       }
     });
@@ -1124,18 +1554,25 @@ export function mergeImportedRows(
       categorias.push(item.categoria);
     }
     const cleanCnpj = item.cnpj.replace(/\D/g, '');
-    const existingIdx = cleanCnpj
-      ? fornecedores.findIndex((f) => f.cnpj.replace(/\D/g, '') === cleanCnpj)
-      : -1;
+    const existingIdx = fornecedores.findIndex(
+      (f) =>
+        (item.id && f.id === item.id) ||
+        (cleanCnpj !== '' && f.cnpj.replace(/\D/g, '') === cleanCnpj)
+    );
     if (existingIdx >= 0) {
       if (upsert) {
-        fornecedores[existingIdx] = { ...fornecedores[existingIdx], ...item };
+        fornecedores[existingIdx] = {
+          ...fornecedores[existingIdx],
+          ...item,
+          id: item.id || fornecedores[existingIdx].id,
+          dataCadastro: item.dataCadastro || fornecedores[existingIdx].dataCadastro,
+        };
         atualizados++;
       } else {
         ignorados++;
       }
     } else {
-      fornecedores.push({ id: genId('F'), ...item });
+      fornecedores.push({ ...item, id: item.id || genId('F') });
       inseridos++;
     }
   });

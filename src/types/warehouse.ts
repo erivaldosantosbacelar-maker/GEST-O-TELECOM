@@ -172,7 +172,7 @@ export type ScanMatch =
   | { kind: 'fornecedor'; item: Fornecedor; raw: string }
   | { kind: 'not_found'; raw: string; normalizedCode: string };
 
-export type NewProdutoRow = Omit<Produto, 'id'>;
-export type NewColaboradorRow = Omit<Colaborador, 'id'>;
-export type NewFornecedorRow = Omit<Fornecedor, 'id'>;
+export type NewProdutoRow = Omit<Produto, 'id'> & { id?: string };
+export type NewColaboradorRow = Omit<Colaborador, 'id'> & { id?: string };
+export type NewFornecedorRow = Omit<Fornecedor, 'id'> & { id?: string };
 export type ImportedRow = NewProdutoRow | NewColaboradorRow | NewFornecedorRow;

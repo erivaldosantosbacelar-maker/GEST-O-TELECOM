@@ -1,17 +1,24 @@
 import {
+  AlertTriangle,
   Check,
   Download,
   FolderOpen,
   Package,
+  SlidersHorizontal,
   Truck,
   UploadCloud,
   Users,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import * as XLSX from 'xlsx';
 import type { ImportTarget, ImportedRow } from '../types/warehouse';
-import { mapImportedRows } from '../utils/warehouseLogic';
+import { parseSpreadsheetBufferExact } from '../utils/spreadsheetReader';
+import {
+  IMPORT_FIELD_SPECS,
+  detectImportColumnMap,
+  mapImportedRows,
+} from '../utils/warehouseLogic';
 
 interface ImportacaoViewProps {
   target: ImportTarget;
@@ -22,30 +29,70 @@ interface ImportacaoViewProps {
 
 const TARGET_META: Record<
   ImportTarget,
-  { label: string; desc: string; cols: string; keyLabel: string; filename: string }
+  {
+    label: string;
+    desc: string;
+    cols: string;
+    keyField: string;
+    keyLabel: string;
+    filename: string;
+  }
 > = {
   produtos: {
     label: 'Materiais / Produtos',
-    desc: 'Importa catálogo, preços e saldos iniciais',
-    cols: 'SKU, Nome, Categoria, Unidade, Estoque, Minimo, Preco, Local',
+    desc: 'Importa catálogo, preços e saldos iniciais sem alterar códigos',
+    cols: 'SKU, CodigoBarras, Nome, Categoria, Unidade, Estoque, Minimo, Preco, Local, DataCadastro',
+    keyField: 'sku',
     keyLabel: 'SKU',
     filename: 'Modelo_Materiais_R2T_ALMOX_FSA.xlsx',
   },
   colaboradores: {
     label: 'Colaboradores',
-    desc: 'Importa lista de funcionários, matrículas e setores',
-    cols: 'Matricula, Nome, Setor, Cargo, Contato, Status',
+    desc: 'Importa funcionários mantendo matrículas, setores e datas originais',
+    cols: 'Matricula, Nome, Setor, Cargo, Contato, Status, DataCadastro',
+    keyField: 'matricula',
     keyLabel: 'Matrícula',
     filename: 'Modelo_Colaboradores_R2T_ALMOX_FSA.xlsx',
   },
   fornecedores: {
     label: 'Fornecedores',
-    desc: 'Importa parceiros, CNPJs e dados de contato',
-    cols: 'CNPJ, Nome, Categoria, Contato, Telefone, Email',
+    desc: 'Importa parceiros, CNPJs, sites e dados de contato originais',
+    cols: 'CNPJ, Nome, Categoria, Contato, Telefone, Email, Site, DataCadastro',
+    keyField: 'cnpj',
     keyLabel: 'CNPJ',
     filename: 'Modelo_Fornecedores_R2T_ALMOX_FSA.xlsx',
   },
 };
+
+const MONO_PREVIEW_FIELDS = new Set([
+  'id',
+  'sku',
+  'codigoBarras',
+  'matricula',
+  'cnpj',
+  'dataCadastro',
+  'validade',
+  'telefone',
+  'contato',
+]);
+
+function extractJsonRecords(parsed: unknown, target: ImportTarget): Record<string, unknown>[] {
+  if (Array.isArray(parsed)) {
+    return parsed.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+  }
+  if (parsed && typeof parsed === 'object') {
+    const obj = parsed as Record<string, unknown>;
+    const direct = obj[target];
+    if (Array.isArray(direct)) {
+      return direct.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+    }
+    const firstArray = Object.values(obj).find((v) => Array.isArray(v));
+    if (Array.isArray(firstArray)) {
+      return firstArray.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+    }
+  }
+  return [];
+}
 
 export function ImportacaoView({
   target,
@@ -53,19 +100,33 @@ export function ImportacaoView({
   onConfirmImport,
   onNotify,
 }: ImportacaoViewProps) {
-  const [previewRows, setPreviewRows] = useState<ImportedRow[]>([]);
+  const [rawHeaders, setRawHeaders] = useState<string[]>([]);
+  const [rawRecords, setRawRecords] = useState<Record<string, unknown>[]>([]);
+  const [columnMap, setColumnMap] = useState<Record<string, string>>({});
   const [fileName, setFileName] = useState('');
   const [upsert, setUpsert] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const meta = TARGET_META[target];
+  const fieldSpecs = IMPORT_FIELD_SPECS[target];
+
+  const previewRows = useMemo(
+    () => (rawRecords.length > 0 ? mapImportedRows(rawRecords, target, columnMap) : []),
+    [rawRecords, target, columnMap]
+  );
+
+  const resetLoadedFile = () => {
+    setRawHeaders([]);
+    setRawRecords([]);
+    setColumnMap({});
+    setFileName('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
   const handleSelectTarget = (next: ImportTarget) => {
     onTargetChange(next);
-    setPreviewRows([]);
-    setFileName('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
+    resetLoadedFile();
   };
 
   const handleDownloadTemplate = () => {
@@ -74,6 +135,7 @@ export function ImportacaoView({
       rows = [
         {
           SKU: 'MAT-001',
+          CodigoBarras: '7891000001011',
           Nome: 'Capacete de Segurança Aba Frontal',
           Categoria: 'EPIs',
           Unidade: 'UN',
@@ -81,17 +143,19 @@ export function ImportacaoView({
           Minimo: 10,
           Preco: 28.5,
           Local: 'A2-P01',
+          DataCadastro: '15/03/2025',
         },
       ];
     } else if (target === 'colaboradores') {
       rows = [
         {
-          Matricula: '2050',
+          Matricula: '002050',
           Nome: 'João Pedro Ferreira',
           Setor: 'Manutenção',
           Cargo: 'Eletricista',
           Contato: '(11) 99999-8888',
           Status: 'Ativo',
+          DataCadastro: '10/01/2024',
         },
       ];
     } else {
@@ -103,6 +167,8 @@ export function ImportacaoView({
           Contato: 'Fernanda',
           Telefone: '(11) 3222-1100',
           Email: 'vendas@alpha.com.br',
+          Site: 'https://www.alpha.com.br',
+          DataCadastro: '20/02/2024',
         },
       ];
     }
@@ -129,37 +195,44 @@ export function ImportacaoView({
 
         let rawList: Record<string, unknown>[] = [];
         if (lower.endsWith('.json')) {
-          const parsed = JSON.parse(String(result)) as
-            | Record<string, unknown>[]
-            | Record<string, Record<string, unknown>[]>;
-          rawList = Array.isArray(parsed) ? parsed : (parsed[target] ?? []);
+          const parsed = JSON.parse(String(result));
+          rawList = extractJsonRecords(parsed, target);
         } else {
-          const data = new Uint8Array(result as ArrayBuffer);
-          const workbook = XLSX.read(data, { type: 'array' });
-          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-          rawList = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, {
-            defval: '',
-          });
+          rawList = parseSpreadsheetBufferExact(result as ArrayBuffer, file.name);
         }
 
         if (!rawList.length) {
-          setPreviewRows([]);
+          setRawHeaders([]);
+          setRawRecords([]);
+          setColumnMap({});
           onNotify('Arquivo vazio ou sem linhas válidas.', 'error');
           return;
         }
 
-        const mapped = mapImportedRows(rawList, target);
-        setPreviewRows(mapped);
-        if (!mapped.length) {
+        const headers = Array.from(
+          new Set(rawList.flatMap((row) => (row && typeof row === 'object' ? Object.keys(row) : [])))
+        );
+        const autoMap = detectImportColumnMap(headers, target);
+        const mappedPreview = mapImportedRows(rawList, target, autoMap);
+
+        setRawHeaders(headers);
+        setRawRecords(rawList);
+        setColumnMap(autoMap);
+
+        if (!mappedPreview.length) {
           onNotify(
-            'Não foi possível identificar as colunas esperadas. Baixe a planilha modelo.',
-            'error'
+            'Arquivo carregado. Associe abaixo a coluna de Nome do banco de dados para liberar a importação.',
+            'info'
           );
         } else {
-          onNotify(`${mapped.length} registros lidos. Confira a prévia antes de gravar.`);
+          onNotify(
+            `${mappedPreview.length} registros lidos com valores originais preservados. Confira a prévia antes de gravar.`
+          );
         }
       } catch {
-        setPreviewRows([]);
+        setRawHeaders([]);
+        setRawRecords([]);
+        setColumnMap({});
         onNotify(
           'Erro ao ler o arquivo. Verifique se é .xlsx, .xls, .csv ou .json válido.',
           'error'
@@ -186,7 +259,28 @@ export function ImportacaoView({
     if (file) processFile(file);
   };
 
-  const columns = previewRows.length > 0 ? Object.keys(previewRows[0]) : [];
+  const handleColumnMapChange = (field: string, headerName: string) => {
+    setColumnMap((prev) => ({
+      ...prev,
+      [field]: headerName,
+    }));
+  };
+
+  const missingKeyCount = useMemo(() => {
+    if (!previewRows.length) return 0;
+    return previewRows.filter((row) => {
+      const val = String((row as Record<string, unknown>)[meta.keyField] ?? '').trim();
+      return val === '' || (meta.keyField === 'cnpj' && val === 'Não informado');
+    }).length;
+  }, [previewRows, meta.keyField]);
+
+  const previewColumns = useMemo(() => {
+    if (!previewRows.length) return [];
+    const sampleKeys = new Set(Object.keys(previewRows[0]));
+    return fieldSpecs.filter(
+      (spec) => Boolean(columnMap[spec.field]) || (spec.field !== 'id' && sampleKeys.has(spec.field))
+    );
+  }, [previewRows, fieldSpecs, columnMap]);
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
@@ -196,7 +290,7 @@ export function ImportacaoView({
           1. Escolha o tipo de cadastro
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Aceita planilhas Excel (.xlsx, .xls), CSV exportado de bancos de dados SQL/ERP (.csv) ou JSON (.json).
+          Importação fiel ao banco de dados interno: preserva matrículas (inclusive zeros à esquerda), códigos, datas e demais campos originais sem alterar nada.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
@@ -240,10 +334,10 @@ export function ImportacaoView({
       <div className="pt-5 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h3 className="font-display font-semibold text-sm text-slate-900">
-            2. Baixe a planilha modelo (opcional)
+            2. Envie o arquivo do banco interno ou baixe a planilha modelo
           </h3>
           <p className="text-xs text-slate-500 mt-1">
-            Colunas aceitas:{' '}
+            Colunas principais:{' '}
             <span className="font-mono text-slate-700">{meta.cols}</span>
           </p>
         </div>
@@ -297,16 +391,21 @@ export function ImportacaoView({
         </label>
       </div>
 
-      {/* Step 3 Preview */}
-      {previewRows.length > 0 && (
-        <div className="pt-5 border-t border-slate-200 space-y-4">
+      {/* Step 3 Mapping & Preview */}
+      {rawRecords.length > 0 && (
+        <div className="pt-5 border-t border-slate-200 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h3 className="font-display font-semibold text-sm text-slate-900">
-              3. Pré-visualização{' '}
-              <span className="font-mono font-normal text-slate-500 tabular-nums">
-                ({previewRows.length} registros)
-              </span>
-            </h3>
+            <div>
+              <h3 className="font-display font-semibold text-sm text-slate-900">
+                3. Conferência das colunas e pré-visualização{' '}
+                <span className="font-mono font-normal text-slate-500 tabular-nums">
+                  ({previewRows.length} de {rawRecords.length} registros)
+                </span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Os valores abaixo são copiados exatamente como constam no arquivo original.
+              </p>
+            </div>
 
             <label className="inline-flex items-center gap-2 text-xs text-slate-700 select-none">
               <input
@@ -319,53 +418,117 @@ export function ImportacaoView({
             </label>
           </div>
 
-          <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-72">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
-                <tr>
-                  {columns.map((col) => (
-                    <th key={col} className="px-4 py-2.5 font-medium capitalize whitespace-nowrap">
-                      {col}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {previewRows.slice(0, 50).map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/70">
-                    {columns.map((col) => (
-                      <td key={col} className="px-4 py-2 text-slate-700 whitespace-nowrap">
-                        {String((row as Record<string, unknown>)[col] ?? '')}
-                      </td>
+          {/* Column mapping panel */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+              <span>Correspondência das colunas do arquivo original ({rawHeaders.length} colunas detectadas)</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {fieldSpecs.map((spec) => (
+                <label key={spec.field} className="block space-y-1">
+                  <span className="block text-[11px] font-medium text-slate-600">
+                    {spec.label}
+                    {spec.required ? ' *' : ''}
+                  </span>
+                  <select
+                    aria-label={`Coluna do arquivo para ${spec.label}`}
+                    value={columnMap[spec.field] ?? ''}
+                    onChange={(e) => handleColumnMapChange(spec.field, e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">— Não importar —</option>
+                    {rawHeaders.map((header) => (
+                      <option key={header} value={header}>
+                        {header}
+                      </option>
                     ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                  </select>
+                </label>
+              ))}
+            </div>
           </div>
 
-          {previewRows.length > 50 && (
-            <p className="text-xs text-slate-500 font-mono">
-              Exibindo os primeiros 50 de {previewRows.length} registros.
-            </p>
+          {previewRows.length === 0 && (
+            <div className="flex items-start gap-2.5 p-3.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+              <span>
+                Nenhum registro válido encontrado porque o campo obrigatório{' '}
+                <strong>{fieldSpecs.find((f) => f.field === 'nome')?.label ?? 'Nome'}</strong> não está associado a uma coluna preenchida. Selecione acima a coluna correspondente no seu arquivo.
+              </span>
+            </div>
+          )}
+
+          {previewRows.length > 0 && missingKeyCount > 0 && (
+            <div className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                Atenção: <strong>{missingKeyCount}</strong> registro(s) estão com{' '}
+                <strong>{meta.keyLabel}</strong> em branco. Se o seu banco de dados possui essa coluna com outro nome, selecione-a acima para manter o código original.
+              </span>
+            </div>
+          )}
+
+          {previewRows.length > 0 && (
+            <>
+              <div className="overflow-x-auto border border-slate-200 rounded-lg max-h-72">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 sticky top-0">
+                    <tr>
+                      {previewColumns.map((spec) => (
+                        <th key={spec.field} className="px-4 py-2.5 font-medium whitespace-nowrap">
+                          {spec.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {previewRows.slice(0, 50).map((row, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50/70">
+                        {previewColumns.map((spec) => {
+                          const rawVal = (row as Record<string, unknown>)[spec.field];
+                          const text = rawVal === undefined || rawVal === null || rawVal === '' ? '-' : String(rawVal);
+                          return (
+                            <td
+                              key={spec.field}
+                              className={`px-4 py-2 text-slate-700 whitespace-nowrap ${
+                                MONO_PREVIEW_FIELDS.has(spec.field) ? 'font-mono tabular-nums' : ''
+                              }`}
+                            >
+                              {text}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {previewRows.length > 50 && (
+                <p className="text-xs text-slate-500 font-mono">
+                  Exibindo os primeiros 50 de {previewRows.length} registros.
+                </p>
+              )}
+            </>
           )}
 
           <div className="flex justify-end gap-2.5">
             <button
               type="button"
-              onClick={() => handleSelectTarget(target)}
+              onClick={resetLoadedFile}
               className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors"
             >
               Cancelar
             </button>
             <button
               type="button"
+              disabled={previewRows.length === 0}
               onClick={() => {
                 onConfirmImport(target, previewRows, upsert);
-                setPreviewRows([]);
-                setFileName('');
+                resetLoadedFile();
               }}
-              className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
+              className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
             >
               <Check className="w-4 h-4" />
               Confirmar e gravar no R2T ALMOX.FSA

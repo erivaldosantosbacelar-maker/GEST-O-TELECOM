@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
 import { createDefaultDB } from './seed';
+import { parseSpreadsheetBufferExact } from './spreadsheetReader';
 import {
   buildCameraConstraintCandidates,
   inferCameraFacing,
@@ -24,6 +26,7 @@ import {
   computeEAN13CheckDigit,
   computePurchaseSuggestions,
   createEmprestimo,
+  detectImportColumnMap,
   devolverEmprestimo,
   filterColaboradores,
   filterFornecedores,
@@ -385,5 +388,113 @@ test('supplierLookupParser validates public supplier URLs, builds search URLs, a
   assert.equal(inferWarehouseCategory('Luva Nitrílica Preta', cats), 'EPIs');
   assert.equal(inferWarehouseCategory('Esmerilhadeira Angular 850W', cats), 'Ferramentas');
   assert.equal(inferWarehouseCategory('Cabo Flexível 4mm', cats), 'Elétrica');
+});
+
+test('parseSpreadsheetBufferExact preserves leading zeros, alphanumeric matriculas, SQL headers, and exact dates in CSV and XLSX', () => {
+  const csvText =
+    '\uFEFFID_COLABORADOR;NR_MATRICULA;NM_COLABORADOR;DS_SETOR;DS_CARGO;DT_ADMISSAO;ST_COLABORADOR\n' +
+    'COL-900;001042;Antônio Marcos Lima;Logística;Conferente;15/02/2024;Ativo\n' +
+    'COL-901;0007-B;Fernanda Souza;Manutenção;Técnica;03/11/2023;Desligado\n';
+  const csvBytes = new TextEncoder().encode(csvText);
+  const csvRows = parseSpreadsheetBufferExact(
+    csvBytes.buffer.slice(csvBytes.byteOffset, csvBytes.byteOffset + csvBytes.byteLength),
+    'colaboradores_erp.csv'
+  );
+  assert.equal(csvRows.length, 2);
+  assert.equal(csvRows[0].NR_MATRICULA, '001042');
+  assert.equal(csvRows[1].NR_MATRICULA, '0007-B');
+
+  const colMap = detectImportColumnMap(Object.keys(csvRows[0]), 'colaboradores');
+  assert.equal(colMap.id, 'ID_COLABORADOR');
+  assert.equal(colMap.matricula, 'NR_MATRICULA');
+  assert.equal(colMap.nome, 'NM_COLABORADOR');
+  assert.equal(colMap.setor, 'DS_SETOR');
+  assert.equal(colMap.cargo, 'DS_CARGO');
+  assert.equal(colMap.dataCadastro, 'DT_ADMISSAO');
+  assert.equal(colMap.status, 'ST_COLABORADOR');
+
+  const mapped = mapImportedRows(csvRows, 'colaboradores', colMap);
+  assert.equal(mapped.length, 2);
+  assert.deepEqual(mapped[0], {
+    id: 'COL-900',
+    matricula: '001042',
+    nome: 'Antônio Marcos Lima',
+    setor: 'Logística',
+    cargo: 'Conferente',
+    contato: '',
+    status: 'Ativo',
+    dataCadastro: '2024-02-15',
+  });
+  assert.deepEqual(mapped[1], {
+    id: 'COL-901',
+    matricula: '0007-B',
+    nome: 'Fernanda Souza',
+    setor: 'Manutenção',
+    cargo: 'Técnica',
+    contato: '',
+    status: 'Inativo',
+    dataCadastro: '2023-11-03',
+  });
+
+  // XLSX workbook with numeric zero-padded matricula cell & Excel serial date cell
+  const ws: XLSX.WorkSheet = {
+    A1: { t: 's', v: 'Matricula' },
+    B1: { t: 's', v: 'Nome' },
+    C1: { t: 's', v: 'DataCadastro' },
+    A2: { t: 'n', v: 42, z: '00000' },
+    B2: { t: 's', v: 'Lucas Oliveira' },
+    C2: { t: 'n', v: 45337, z: 'dd/mm/yyyy' }, // 2024-02-15 in Excel 1900 epoch
+    '!ref': 'A1:C2',
+  };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Colaboradores');
+  const xlsxOut = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const xlsxRows = parseSpreadsheetBufferExact(xlsxOut, 'banco_interno.xlsx');
+  assert.equal(xlsxRows.length, 1);
+  assert.equal(xlsxRows[0].Matricula, '00042');
+  assert.equal(xlsxRows[0].DataCadastro, '2024-02-15');
+});
+
+test('exported CSVs round-trip cleanly through exact import without fabricating missing keys or dates', () => {
+  const db = createDefaultDB(Date.UTC(2026, 5, 10, 12, 0, 0));
+  const prodCsv = buildProdutosCSV(db.produtos);
+  const prodBytes = new TextEncoder().encode(prodCsv);
+  const parsedProd = parseSpreadsheetBufferExact(
+    prodBytes.buffer.slice(prodBytes.byteOffset, prodBytes.byteOffset + prodBytes.byteLength),
+    'materiais.csv'
+  );
+  const mappedProd = mapImportedRows(parsedProd, 'produtos');
+  assert.equal(mappedProd.length, db.produtos.length);
+  assert.equal((mappedProd[0] as { codigoBarras: string }).codigoBarras, db.produtos[0].codigoBarras);
+  assert.equal(mappedProd[0].dataCadastro, db.produtos[0].dataCadastro);
+
+  // Never fabricates "1000" when Matricula is blank in file
+  const blankMatRows = mapImportedRows([{ Nome: 'Visitante Externo', Setor: 'ADM' }], 'colaboradores');
+  assert.equal(blankMatRows.length, 1);
+  assert.equal((blankMatRows[0] as { matricula: string }).matricula, '');
+
+  // Merge preserves imported original id & matricula
+  const merged = mergeImportedRows(
+    db,
+    'colaboradores',
+    [
+      {
+        id: 'DB-777',
+        matricula: '000999',
+        nome: 'Patrícia Campos',
+        setor: 'RH',
+        cargo: 'Analista',
+        contato: '(75) 99999-0000',
+        status: 'Ativo',
+        dataCadastro: '2022-08-19',
+      },
+    ],
+    true
+  );
+  assert.equal(merged.inseridos, 1);
+  const inserted = merged.db.colaboradores.find((c) => c.id === 'DB-777');
+  assert.equal(inserted?.matricula, '000999');
+  assert.equal(inserted?.dataCadastro, '2022-08-19');
 });
 

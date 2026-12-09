@@ -3,31 +3,22 @@ import { createDefaultDB } from './seed';
 
 const DB_KEY = 'R2T_ALMOXARIFADO_DB_V1';
 
-function todayDateStr(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
 export function hydrateWarehouseDB(parsed: Partial<WarehouseDB>): WarehouseDB {
-  const fallbackDate = todayDateStr();
   return {
     produtos: (Array.isArray(parsed.produtos) ? parsed.produtos : []).map((p) => ({
       ...p,
       codigoBarras: p.codigoBarras ?? '',
       lote: p.lote ?? '',
       validade: p.validade ?? '',
-      dataCadastro: p.dataCadastro || fallbackDate,
+      dataCadastro: p.dataCadastro ?? '',
     })),
     colaboradores: (Array.isArray(parsed.colaboradores) ? parsed.colaboradores : []).map((c) => ({
       ...c,
-      dataCadastro: c.dataCadastro || fallbackDate,
+      dataCadastro: c.dataCadastro ?? '',
     })),
     fornecedores: (Array.isArray(parsed.fornecedores) ? parsed.fornecedores : []).map((f) => ({
       ...f,
-      dataCadastro: f.dataCadastro || fallbackDate,
+      dataCadastro: f.dataCadastro ?? '',
     })),
     movimentacoes: Array.isArray(parsed.movimentacoes) ? parsed.movimentacoes : [],
     emprestimos: Array.isArray(parsed.emprestimos) ? parsed.emprestimos : [],
