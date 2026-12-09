@@ -2,8 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDefaultDB } from './seed';
 import {
+  buildCameraConstraintCandidates,
+  inferCameraFacing,
+  pickCameraForFacing,
+} from './cameraUtils';
+import {
+  buildSupplierSearchUrls,
+  extractProductNameFromHtml,
+  inferWarehouseCategory,
+  isSafePublicHttpUrl,
+  normalizeSupplierSiteUrl,
+} from './supplierLookupParser';
+import {
   applyBatchMovimentacao,
   applyInventarioAdjustments,
+  buildColaboradoresCSV,
   buildMovimentacoesCSV,
   buildProdutosCSV,
   computeCategoryBreakdown,
@@ -61,16 +74,28 @@ test('SKU, EAN-13, and matricula generators produce valid unique codes', () => {
   assert.equal(mat, '1106');
 });
 
-test('resolveScannedCode matches R2T QR payloads, SKU, EAN-13, matricula, and CNPJ', () => {
+test('resolveScannedCode matches R2T and legacy ESB QR payloads, control chars, leading-zero EAN, URLs, and CNPJ', () => {
   const db = createDefaultDB(Date.UTC(2026, 5, 10, 12, 0, 0));
 
-  const byQrProd = resolveScannedCode(db, 'R2T:PROD:EPI-001');
+  const byQrProd = resolveScannedCode(db, 'R2T:PROD:EPI-001\r\n');
   assert.equal(byQrProd.kind, 'produto');
   if (byQrProd.kind === 'produto') assert.equal(byQrProd.item.id, 'P001');
+
+  const byLegacyQrProd = resolveScannedCode(db, 'ESB:PROD:EPI-001');
+  assert.equal(byLegacyQrProd.kind, 'produto');
+  if (byLegacyQrProd.kind === 'produto') assert.equal(byLegacyQrProd.item.id, 'P001');
 
   const byEan = resolveScannedCode(db, '7891000001028');
   assert.equal(byEan.kind, 'produto');
   if (byEan.kind === 'produto') assert.equal(byEan.item.sku, 'FER-012');
+
+  const byLeadingZeroEan = resolveScannedCode(db, '07891000001028');
+  assert.equal(byLeadingZeroEan.kind, 'produto');
+  if (byLeadingZeroEan.kind === 'produto') assert.equal(byLeadingZeroEan.item.sku, 'FER-012');
+
+  const byUrlCode = resolveScannedCode(db, 'https://almox.example.com/item?sku=EPI-001');
+  assert.equal(byUrlCode.kind, 'produto');
+  if (byUrlCode.kind === 'produto') assert.equal(byUrlCode.item.id, 'P001');
 
   const byQrColab = resolveScannedCode(db, 'R2T:COLAB:1089');
   assert.equal(byQrColab.kind, 'colaborador');
@@ -298,4 +323,67 @@ test('filterMovimentacoes, import merge, analytics, and CSV builders work proper
   assert.ok(prodCsv.startsWith('\uFEFFSKU;Código de Barras;Nome;'));
   const movCsv = buildMovimentacoesCSV(db.movimentacoes, db);
   assert.ok(movCsv.startsWith('\uFEFFData;Tipo;SKU;'));
+  const colabCsv = buildColaboradoresCSV(db.colaboradores);
+  assert.ok(colabCsv.startsWith('\uFEFFMatrícula;Nome Completo;Setor;'));
+  assert.ok(colabCsv.includes('Carlos Eduardo Silva'));
 });
+
+test('cameraUtils picks main rear vs front camera and embeds facingMode/deviceId inside videoConstraints', () => {
+  const cams = [
+    { id: 'cam-front', label: 'camera2 1, facing front' },
+    { id: 'cam-wide', label: 'camera2 2, facing back ultra-wide' },
+    { id: 'cam-back', label: 'camera2 0, facing back' },
+  ];
+
+  assert.equal(pickCameraForFacing(cams, 'environment'), 'cam-back');
+  assert.equal(pickCameraForFacing(cams, 'user'), 'cam-front');
+  assert.equal(inferCameraFacing('Front Selfie Webcam'), 'user');
+  assert.equal(inferCameraFacing('Camera Traseira Principal'), 'environment');
+
+  const rearCandidates = buildCameraConstraintCandidates('environment', 'cam-back', cams);
+  assert.deepEqual(rearCandidates[0].deviceId, { exact: 'cam-back' });
+  assert.deepEqual(rearCandidates[1].facingMode, { exact: 'environment' });
+
+  const frontCandidates = buildCameraConstraintCandidates('user', 'cam-front', cams);
+  assert.deepEqual(frontCandidates[0].deviceId, { exact: 'cam-front' });
+  assert.deepEqual(frontCandidates[1].facingMode, { exact: 'user' });
+});
+
+test('supplierLookupParser validates public supplier URLs, builds search URLs, and extracts product names', () => {
+  assert.equal(isSafePublicHttpUrl('https://www.vonder.com.br/produto/123'), true);
+  assert.equal(isSafePublicHttpUrl('http://localhost:3000/api'), false);
+  assert.equal(isSafePublicHttpUrl('http://192.168.1.10/admin'), false);
+  assert.equal(isSafePublicHttpUrl('http://127.0.0.1:8080'), false);
+  assert.equal(isSafePublicHttpUrl('file:///etc/passwd'), false);
+
+  assert.equal(normalizeSupplierSiteUrl('lojadomecanico.com.br'), 'https://lojadomecanico.com.br');
+  assert.equal(normalizeSupplierSiteUrl('localhost:3000'), null);
+
+  const customUrls = buildSupplierSearchUrls('https://exemplo.com.br/busca?cod={codigo}', '7891234567895');
+  assert.deepEqual(customUrls, ['https://exemplo.com.br/busca?cod=7891234567895']);
+
+  const defaultUrls = buildSupplierSearchUrls('fornecedor.com.br', 'FER-999');
+  assert.ok(defaultUrls.includes('https://fornecedor.com.br/busca?q=FER-999'));
+
+  const jsonLdHtml = `
+    <html>
+      <head>
+        <title>Busca por 7891234567895 - Loja Exemplo</title>
+        <script type="application/ld+json">
+          {"@type": "Product", "name": "Esmerilhadeira Angular 4.1/2 850W &amp; Acessórios", "brand": {"name": "Vonder"}}
+        </script>
+      </head>
+    </html>`;
+  const parsedJsonLd = extractProductNameFromHtml(jsonLdHtml, 'https://fornecedor.com.br/p/1', '7891234567895');
+  assert.equal(parsedJsonLd?.nome, 'Esmerilhadeira Angular 4.1/2 850W & Acessórios');
+  assert.equal(parsedJsonLd?.marca, 'Vonder');
+
+  const blockedHtml = `<html><head><title>Radware Bot Manager Captcha</title></head></html>`;
+  assert.equal(extractProductNameFromHtml(blockedHtml, 'https://fornecedor.com.br', '7891234567895'), null);
+
+  const cats = ['EPIs', 'Ferramentas', 'Elétrica', 'Escritório'];
+  assert.equal(inferWarehouseCategory('Luva Nitrílica Preta', cats), 'EPIs');
+  assert.equal(inferWarehouseCategory('Esmerilhadeira Angular 850W', cats), 'Ferramentas');
+  assert.equal(inferWarehouseCategory('Cabo Flexível 4mm', cats), 'Elétrica');
+});
+

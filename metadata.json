@@ -1,7 +1,9 @@
 {
   "name": "Remix R2T — Gestão de Almoxarifado",
   "description": "Sistema profissional de controle de almoxarifado com cadastros de materiais, colaboradores e fornecedores, importação Excel/CSV, filtros avançados, lançamento em lote e relatórios em PDF com assinatura.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": [
+    "camera"
+  ],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

@@ -1,6 +1,7 @@
 import {
   Edit2,
   FileSpreadsheet,
+  FileText,
   History,
   PackagePlus,
   QrCode,
@@ -27,6 +28,8 @@ interface ColaboradoresViewProps {
   onLaunchMaterials: (colaboradorId: string) => void;
   onViewHistory: (colaboradorNome: string) => void;
   onOpenCode: (colaborador: Colaborador) => void;
+  onExportPDF: (list: Colaborador[]) => void;
+  onExportCSV: (list: Colaborador[]) => void;
   onImport: () => void;
 }
 
@@ -42,6 +45,8 @@ export function ColaboradoresView({
   onLaunchMaterials,
   onViewHistory,
   onOpenCode,
+  onExportPDF,
+  onExportCSV,
   onImport,
 }: ColaboradoresViewProps) {
   const list = filterColaboradores(colaboradores, filter);
@@ -66,10 +71,26 @@ export function ColaboradoresView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onImport}
+              onClick={() => onExportPDF(list)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportCSV(list)}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              Exportar CSV
+            </button>
+            <button
+              type="button"
+              onClick={onImport}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
               Importar planilha
             </button>
             <button

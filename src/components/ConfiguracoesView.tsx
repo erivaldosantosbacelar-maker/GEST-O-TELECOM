@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet, FileText, ShoppingCart, Upload } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, ShoppingCart, Upload, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import type { AuditEntry, EmpresaConfig } from '../types/warehouse';
@@ -10,9 +10,11 @@ interface ConfiguracoesViewProps {
   auditLog: AuditEntry[];
   onSaveEmpresa: (empresa: EmpresaConfig) => void;
   onExportFullPDF: () => void;
+  onExportColaboradoresPDF: () => void;
   onExportReposicaoPDF: () => void;
   onExportProdutosCSV: () => void;
   onExportMovimentacoesCSV: () => void;
+  onExportColaboradoresCSV: () => void;
   onExportBackupJSON: () => void;
   onImportBackupJSON: (file: File) => void;
   onRequestReset: (withSeed: boolean) => void;
@@ -23,9 +25,11 @@ export function ConfiguracoesView({
   auditLog,
   onSaveEmpresa,
   onExportFullPDF,
+  onExportColaboradoresPDF,
   onExportReposicaoPDF,
   onExportProdutosCSV,
   onExportMovimentacoesCSV,
+  onExportColaboradoresCSV,
   onExportBackupJSON,
   onImportBackupJSON,
   onRequestReset,
@@ -71,6 +75,14 @@ export function ConfiguracoesView({
             </button>
             <button
               type="button"
+              onClick={onExportColaboradoresPDF}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Users className="w-4 h-4 text-rose-600" />
+              Cadastro de Colaboradores (PDF)
+            </button>
+            <button
+              type="button"
               onClick={onExportReposicaoPDF}
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
@@ -92,6 +104,14 @@ export function ConfiguracoesView({
             >
               <FileSpreadsheet className="w-4 h-4 text-blue-600" />
               Movimentações (.csv)
+            </button>
+            <button
+              type="button"
+              onClick={onExportColaboradoresCSV}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-slate-600" />
+              Colaboradores (.csv)
             </button>
           </div>
         </section>
@@ -193,7 +213,7 @@ export function ConfiguracoesView({
               type="text"
               value={nome}
               onChange={(e) => setNome(e.target.value)}
-              placeholder="Ex: R2T Engenharia e Manutenção Ltda"
+              placeholder="Ex: R2T ALMOX.FSA"
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>

@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
   Colaborador,
+  ColaboradoresFilter,
   Emprestimo,
   Movimentacao,
   MovimentacoesFilter,
@@ -32,10 +33,10 @@ interface PdfOptions {
 
 function drawHeader(doc: jsPDF, title: string, empresa: WarehouseDB['empresa']) {
   const pageWidth = doc.internal.pageSize.getWidth();
-  doc.setFillColor(15, 23, 42);
+  doc.setFillColor(69, 8, 22);
   doc.rect(0, 0, pageWidth, 27, 'F');
 
-  doc.setFillColor(37, 99, 235);
+  doc.setFillColor(127, 29, 29);
   doc.roundedRect(14, 5.5, 16, 16, 2, 2, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
@@ -50,7 +51,7 @@ function drawHeader(doc: jsPDF, title: string, empresa: WarehouseDB['empresa']) 
   doc.setTextColor(203, 213, 225);
   const empresaLine = empresa.nome
     ? `${empresa.nome}${empresa.cnpj ? ` — CNPJ: ${empresa.cnpj}` : ''}`
-    : 'R2T — Gestão de Almoxarifado';
+    : 'R2T ALMOX.FSA — Gestão de Almoxarifado';
   doc.text(empresaLine.substring(0, 95), 35, 18.5);
 }
 
@@ -63,7 +64,7 @@ function drawPageFooters(doc: jsPDF, nowIso: string) {
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `R2T Gestão de Almoxarifado — Emitido em ${formatDate(nowIso)}`,
+      `R2T ALMOX.FSA — Gestão de Almoxarifado — Emitido em ${formatDate(nowIso)}`,
       14,
       pageHeight - 8
     );
@@ -223,7 +224,7 @@ export function generateMovimentacoesPDF({
   doc.setFontSize(8);
   doc.setFont('helvetica', 'bold');
   doc.text('Assinatura do Colaborador / Recebedor', 57.5, sigY + 4.5, { align: 'center' });
-  doc.text('Assinatura do Responsável (Almoxarifado R2T)', 152.5, sigY + 4.5, { align: 'center' });
+  doc.text('Assinatura do Responsável (R2T ALMOX.FSA)', 152.5, sigY + 4.5, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
@@ -236,12 +237,12 @@ export function generateMovimentacoesPDF({
     sigY + 8.5,
     { align: 'center' }
   );
-  doc.text('Carimbo / Visto R2T', 152.5, sigY + 8.5, { align: 'center' });
+  doc.text('Carimbo / Visto R2T ALMOX.FSA', 152.5, sigY + 8.5, { align: 'center' });
 
   drawPageFooters(doc, nowIso);
 
   const suffix = singleColab ? `_${normalizeKey(singleColab.nome)}` : '';
-  doc.save(`R2T_Comprovante_Movimentacao${suffix}_${nowIso.slice(0, 10)}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Comprovante_Movimentacao${suffix}_${nowIso.slice(0, 10)}.pdf`);
   return true;
 }
 
@@ -304,7 +305,7 @@ export async function generateEtiquetasProdutosPDF(
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(6.5);
-    doc.text((empresa.nome || 'R2T ALMOXARIFADO').slice(0, 26).toUpperCase(), x + 2, y + 3.7);
+    doc.text((empresa.nome || 'R2T ALMOX.FSA').slice(0, 26).toUpperCase(), x + 2, y + 3.7);
     doc.text(p.local || p.categoria.slice(0, 8), x + cardW - 2, y + 3.7, { align: 'right' });
 
     // QR Code
@@ -336,7 +337,7 @@ export async function generateEtiquetasProdutosPDF(
     }
   }
 
-  doc.save(`R2T_Etiquetas_Materiais_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Etiquetas_Materiais_${new Date().toISOString().slice(0, 10)}.pdf`);
   return true;
 }
 
@@ -377,7 +378,7 @@ export async function generateCrachasColaboradoresPDF(
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
-    doc.text(empresa.nome || 'R2T — ALMOXARIFADO', x + 4, y + 7);
+    doc.text(empresa.nome || 'R2T ALMOX.FSA', x + 4, y + 7);
     doc.setFontSize(6.5);
     doc.text('CRACHÁ DE RETIRADA', x + cardW - 4, y + 7, { align: 'right' });
 
@@ -406,7 +407,7 @@ export async function generateCrachasColaboradoresPDF(
     doc.text(buildColaboradorQrPayload(c), x + cardW - 5, y + cardH - 4, { align: 'right' });
   }
 
-  doc.save(`R2T_Crachas_QR_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Crachas_QR_${new Date().toISOString().slice(0, 10)}.pdf`);
   return true;
 }
 
@@ -458,10 +459,10 @@ export function generateCautelaPDF(emp: Emprestimo, db: WarehouseDB): void {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.text(colab ? colab.nome : 'Colaborador', 57.5, sigY + 5, { align: 'center' });
-  doc.text('Responsável — Almoxarifado R2T', 152.5, sigY + 5, { align: 'center' });
+  doc.text('Responsável — R2T ALMOX.FSA', 152.5, sigY + 5, { align: 'center' });
 
   drawPageFooters(doc, nowIso);
-  doc.save(`R2T_Termo_Cautela_${emp.id}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Termo_Cautela_${emp.id}.pdf`);
 }
 
 // --- Pedido de Compra / Reposição PDF ---
@@ -498,7 +499,7 @@ export function generateReposicaoPDF(db: WarehouseDB): boolean {
   });
 
   drawPageFooters(doc, nowIso);
-  doc.save(`R2T_Sugestao_Compra_${nowIso.slice(0, 10)}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Sugestao_Compra_${nowIso.slice(0, 10)}.pdf`);
   return true;
 }
 
@@ -541,5 +542,108 @@ export function generateInventarioPDF(
   });
 
   drawPageFooters(doc, nowIso);
-  doc.save(`R2T_Inventario_${nowIso.slice(0, 10)}.pdf`);
+  doc.save(`R2T_ALMOX_FSA_Inventario_${nowIso.slice(0, 10)}.pdf`);
+}
+
+// --- Relatório de Cadastro de Colaboradores PDF ---
+
+export function generateColaboradoresPDF({
+  list,
+  db,
+  activeFilter,
+}: {
+  list: Colaborador[];
+  db: WarehouseDB;
+  activeFilter?: ColaboradoresFilter;
+}): boolean {
+  if (!list.length) return false;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const nowIso = new Date().toISOString();
+
+  drawHeader(doc, 'RELATÓRIO DE CADASTRO DE COLABORADORES', db.empresa);
+
+  const ativosCount = list.filter((c) => c.status === 'Ativo').length;
+  const inativosCount = list.length - ativosCount;
+
+  const resumo: string[] = [];
+  if (activeFilter?.query) resumo.push(`Busca: ${activeFilter.query}`);
+  if (activeFilter?.setor) resumo.push(`Setor: ${activeFilter.setor}`);
+  if (activeFilter?.status) resumo.push(`Status: ${activeFilter.status}`);
+
+  doc.setTextColor(30, 41, 59);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(14, 32, pageWidth - 28, 18, 2, 2, 'FD');
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Data de Emissão:', 18, 38.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(formatDate(nowIso), 46, 38.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Total Listado:', 115, 38.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `${list.length} (${ativosCount} ativos / ${inativosCount} inativos)`,
+    138,
+    38.5
+  );
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Filtro Aplicado:', 18, 45);
+  doc.setFont('helvetica', 'normal');
+  const filtroTexto = resumo.length
+    ? resumo.join(' | ')
+    : 'Cadastro Geral de Colaboradores';
+  doc.text(filtroTexto.substring(0, 95), 43, 45);
+
+  const sorted = [...list].sort((a, b) =>
+    a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+  );
+
+  autoTable(doc, {
+    startY: 55,
+    head: [['Matrícula', 'Nome Completo', 'Setor', 'Cargo', 'Contato', 'Cadastro', 'Status']],
+    body: sorted.map((c) => [
+      c.matricula,
+      c.nome,
+      c.setor,
+      c.cargo,
+      c.contato || '-',
+      formatDateOnly(c.dataCadastro),
+      c.status,
+    ]),
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.8,
+      cellPadding: 2.5,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+    },
+    headStyles: {
+      fillColor: [30, 64, 175],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: 8,
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 18, fontStyle: 'bold' },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 24 },
+      3: { cellWidth: 28 },
+      4: { cellWidth: 25 },
+      5: { cellWidth: 20, halign: 'center' },
+      6: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+    },
+    margin: { left: 14, right: 14, bottom: 18 },
+  });
+
+  drawPageFooters(doc, nowIso);
+  doc.save(`R2T_ALMOX_FSA_Cadastro_Colaboradores_${nowIso.slice(0, 10)}.pdf`);
+  return true;
 }

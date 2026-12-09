@@ -45,7 +45,7 @@ function normalizeHttpsUrl(raw: string): string | null {
 }
 
 interface PWAInstallButtonProps {
-  variant?: 'sidebar' | 'card';
+  variant?: 'sidebar' | 'card' | 'menu-item';
 }
 
 export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps) {
@@ -122,7 +122,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
     };
   }, [showGuide, isReadyPublicUrl, normalizedUrl]);
 
-  if (isInstalled && variant === 'sidebar') {
+  if (isInstalled && (variant === 'sidebar' || variant === 'menu-item')) {
     return null;
   }
 
@@ -162,6 +162,15 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
         >
           <Smartphone className="w-3.5 h-3.5 shrink-0" />
           <span>{isInstallable ? 'Instalar aplicativo' : 'Instalar no celular'}</span>
+        </button>
+      ) : variant === 'menu-item' ? (
+        <button
+          type="button"
+          onClick={handlePrimaryClick}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold tracking-wide text-slate-700 hover:bg-rose-50 hover:text-[#6b1024] transition-colors text-left"
+        >
+          <Smartphone className="w-4 h-4 text-[#6b1024] shrink-0" />
+          <span>{isInstallable ? 'INSTALAR APLICATIVO' : 'INSTALAR NO CELULAR (PWA)'}</span>
         </button>
       ) : (
         <div className="flex flex-wrap gap-2.5">
@@ -213,7 +222,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
                     id="pwa-guide-title"
                     className="font-display font-semibold text-base text-slate-900"
                   >
-                    Instalar R2T no celular (PWA / APK)
+                    Instalar R2T ALMOX.FSA no celular (PWA / APK)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Funciona em tela cheia, com ícone na tela inicial e modo offline
@@ -285,7 +294,7 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
                       <strong>Instalar aplicativo</strong> / <strong>Adicionar à tela inicial</strong>.
                     </li>
                     <li>
-                      Confirme em <strong>Instalar</strong>. O ícone <strong>R2T Estoque</strong>{' '}
+                      Confirme em <strong>Instalar</strong>. O ícone <strong>R2T ALMOX.FSA</strong>{' '}
                       aparecerá junto aos seus apps e funcionará offline.
                     </li>
                   </ol>

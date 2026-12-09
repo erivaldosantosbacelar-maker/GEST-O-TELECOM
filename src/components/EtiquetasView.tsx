@@ -161,7 +161,7 @@ export function EtiquetasView({ db, onNotify }: EtiquetasViewProps) {
                 Impressão de etiquetas em lote (A4 — 18 por folha)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Cada etiqueta inclui QR Code R2T, código de barras (EAN-13 / CODE-128), SKU, localização e validade
+                Cada etiqueta inclui QR Code R2T ALMOX.FSA, código de barras (EAN-13 / CODE-128), SKU, localização e validade
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -349,7 +349,7 @@ export function EtiquetasView({ db, onNotify }: EtiquetasViewProps) {
                 <button
                   type="button"
                   onClick={() =>
-                    downloadDataUrl(customQr, `R2T_QR_${customCode.replace(/\W+/g, '_') || 'code'}.png`)
+                    downloadDataUrl(customQr, `R2T_ALMOX_FSA_QR_${customCode.replace(/\W+/g, '_') || 'code'}.png`)
                   }
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
                 >
@@ -361,7 +361,7 @@ export function EtiquetasView({ db, onNotify }: EtiquetasViewProps) {
                 <button
                   type="button"
                   onClick={() =>
-                    downloadDataUrl(customBar, `R2T_BAR_${customCode.replace(/\W+/g, '_') || 'code'}.png`)
+                    downloadDataUrl(customBar, `R2T_ALMOX_FSA_BAR_${customCode.replace(/\W+/g, '_') || 'code'}.png`)
                   }
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
                 >

@@ -246,42 +246,66 @@ export function resolveScannedCode(
   db: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'fornecedores'>,
   rawInput: string
 ): ScanMatch {
-  const raw = rawInput.trim();
+  // Strip invisible control characters often appended by USB/Bluetooth barcode scanners (\r, \n, \t, GS, etc.)
+  let raw = rawInput.replace(/[\x00-\x1F\x7F]/g, '').trim();
   if (!raw) {
     return { kind: 'not_found', raw: '', normalizedCode: '' };
   }
 
-  // Structured R2T QR formats: R2T:PROD:<sku> | R2T:COLAB:<matricula> | R2T:FORN:<cnpjOrId>
+  // Extract ?code= / ?sku= / ?ean= when a URL payload is scanned
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const parsedUrl = new URL(raw);
+      const paramCode =
+        parsedUrl.searchParams.get('code') ??
+        parsedUrl.searchParams.get('sku') ??
+        parsedUrl.searchParams.get('ean') ??
+        parsedUrl.searchParams.get('matricula');
+      if (paramCode && paramCode.trim()) {
+        raw = paramCode.trim();
+      }
+    } catch {
+      // Keep original string if URL parsing fails
+    }
+  }
+
+  // Structured QR formats: R2T:PROD:<sku> | R2T:COLAB:<matricula> | R2T:FORN:<cnpjOrId> (plus legacy ESB: prefix)
   const upper = raw.toUpperCase();
-  if (upper.startsWith('R2T:PROD:')) {
+  if (upper.startsWith('R2T:PROD:') || upper.startsWith('ESB:PROD:')) {
     const token = raw.slice(9).trim();
     const tLow = token.toLowerCase();
-    const prod = db.produtos.find(
-      (p) =>
-        p.sku.toLowerCase() === tLow ||
-        (p.codigoBarras && p.codigoBarras.toLowerCase() === tLow) ||
-        p.id.toLowerCase() === tLow
-    );
+    const tDigits = token.replace(/\D/g, '');
+    const tNoZeros = tDigits.replace(/^0+/, '');
+    const prod = db.produtos.find((p) => {
+      const bar = (p.codigoBarras ?? '').trim();
+      const barNoZeros = bar.replace(/\D/g, '').replace(/^0+/, '');
+      return (
+        p.sku.trim().toLowerCase() === tLow ||
+        (bar && bar.toLowerCase() === tLow) ||
+        (tNoZeros.length >= 8 && barNoZeros === tNoZeros) ||
+        p.id.trim().toLowerCase() === tLow
+      );
+    });
     if (prod) return { kind: 'produto', item: prod, raw };
     return { kind: 'not_found', raw, normalizedCode: token };
   }
 
-  if (upper.startsWith('R2T:COLAB:')) {
+  if (upper.startsWith('R2T:COLAB:') || upper.startsWith('ESB:COLAB:')) {
     const token = raw.slice(10).trim();
     const tLow = token.toLowerCase();
     const colab = db.colaboradores.find(
-      (c) => c.matricula.toLowerCase() === tLow || c.id.toLowerCase() === tLow
+      (c) => c.matricula.trim().toLowerCase() === tLow || c.id.trim().toLowerCase() === tLow
     );
     if (colab) return { kind: 'colaborador', item: colab, raw };
     return { kind: 'not_found', raw, normalizedCode: token };
   }
 
-  if (upper.startsWith('R2T:FORN:')) {
+  if (upper.startsWith('R2T:FORN:') || upper.startsWith('ESB:FORN:')) {
     const token = raw.slice(9).trim();
     const digits = token.replace(/\D/g, '');
     const forn = db.fornecedores.find(
       (f) =>
-        f.id.toLowerCase() === token.toLowerCase() ||
+        f.id.trim().toLowerCase() === token.toLowerCase() ||
         (digits && f.cnpj.replace(/\D/g, '') === digits)
     );
     if (forn) return { kind: 'fornecedor', item: forn, raw };
@@ -290,14 +314,19 @@ export function resolveScannedCode(
 
   const low = raw.toLowerCase();
   const digits = raw.replace(/\D/g, '');
+  const digitsNoZeros = digits.replace(/^0+/, '');
 
-  // Match Product by EAN/barcode, SKU, or ID
-  const prod = db.produtos.find(
-    (p) =>
+  // Match Product by EAN/barcode (including GTIN-14/UPC-A leading-zero equivalence), SKU, or ID
+  const prod = db.produtos.find((p) => {
+    const bar = (p.codigoBarras ?? '').trim();
+    const barNoZeros = bar.replace(/\D/g, '').replace(/^0+/, '');
+    return (
       p.sku.trim().toLowerCase() === low ||
-      (p.codigoBarras && p.codigoBarras.trim().toLowerCase() === low) ||
+      (bar && bar.toLowerCase() === low) ||
+      (digitsNoZeros.length >= 8 && barNoZeros === digitsNoZeros) ||
       p.id.trim().toLowerCase() === low
-  );
+    );
+  });
   if (prod) return { kind: 'produto', item: prod, raw };
 
   // Match Collaborator by matricula or ID
@@ -1170,6 +1199,22 @@ export function buildMovimentacoesCSV(
       csvCell(m.obs || ''),
     ].join(';');
   });
+  return '\uFEFF' + [header, ...lines].join('\n');
+}
+
+export function buildColaboradoresCSV(colaboradores: Colaborador[]): string {
+  const header = 'Matrícula;Nome Completo;Setor;Cargo;Contato;Data de Cadastro;Status';
+  const lines = colaboradores.map((c) =>
+    [
+      csvCell(c.matricula),
+      csvCell(c.nome),
+      csvCell(c.setor),
+      csvCell(c.cargo),
+      csvCell(c.contato || '-'),
+      csvCell(formatDateOnly(c.dataCadastro)),
+      csvCell(c.status),
+    ].join(';')
+  );
   return '\uFEFF' + [header, ...lines].join('\n');
 }
 

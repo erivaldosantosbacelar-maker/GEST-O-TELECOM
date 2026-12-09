@@ -6,6 +6,7 @@ import {
   FileText,
   Layers,
   Package,
+  QrCode,
   RotateCcw,
   Trash2,
   Truck,
@@ -31,6 +32,7 @@ interface MovimentacoesViewProps {
   ) => void;
   onClearFilters: () => void;
   onOpenNew: () => void;
+  onOpenScanner: () => void;
   onEdit: (mov: Movimentacao) => void;
   onDelete: (mov: Movimentacao) => void;
   onGeneratePDF: (list: Movimentacao[]) => void;
@@ -43,6 +45,7 @@ export function MovimentacoesView({
   onFilterChange,
   onClearFilters,
   onOpenNew,
+  onOpenScanner,
   onEdit,
   onDelete,
   onGeneratePDF,
@@ -80,6 +83,14 @@ export function MovimentacoesView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <QrCode className="w-3.5 h-3.5 text-[#6b1024]" />
+              QR Code
+            </button>
             <button
               type="button"
               onClick={() => onGeneratePDF(list)}

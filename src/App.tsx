@@ -1,4 +1,3 @@
-import { Layers, Menu, ScanLine } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CategoriasView } from './components/CategoriasView';
 import { CodeLabelModal } from './components/CodeLabelModal';
@@ -23,6 +22,7 @@ import { MovimentacoesView } from './components/MovimentacoesView';
 import { ProdutosView } from './components/ProdutosView';
 import { ScannerModal } from './components/ScannerModal';
 import { Sidebar } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
 import { OfflineIndicator } from './components/PWAInstallModal';
 import { ToastContainer } from './components/ToastContainer';
 import type {
@@ -42,6 +42,7 @@ import type {
   WarehouseDB,
 } from './types/warehouse';
 import {
+  generateColaboradoresPDF,
   generateMovimentacoesPDF,
   generateReposicaoPDF,
 } from './utils/pdfGenerator';
@@ -59,6 +60,7 @@ import {
   appendAudit,
   applyBatchMovimentacao,
   applyInventarioAdjustments,
+  buildColaboradoresCSV,
   buildMovimentacoesCSV,
   buildProdutosCSV,
   createEmprestimo,
@@ -89,7 +91,14 @@ const ROUTE_TITLES: Record<RouteId, string> = {
 
 type ActiveModal =
   | null
-  | { type: 'produto'; item?: Produto | null; presetCode?: string }
+  | {
+      type: 'produto';
+      item?: Produto | null;
+      presetCode?: string;
+      presetName?: string;
+      presetLookupSource?: string;
+      presetCategoria?: string;
+    }
   | { type: 'colaborador'; item?: Colaborador | null }
   | { type: 'fornecedor'; item?: Fornecedor | null }
   | { type: 'edit_movimentacao'; mov: Movimentacao }
@@ -601,7 +610,7 @@ export default function App() {
     const csv = buildProdutosCSV(list);
     triggerFileDownload(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `R2T_materiais_${new Date().toISOString().slice(0, 10)}.csv`
+      `R2T_ALMOX_FSA_materiais_${new Date().toISOString().slice(0, 10)}.csv`
     );
     notify('Planilha de materiais exportada.');
   };
@@ -610,15 +619,41 @@ export default function App() {
     const csv = buildMovimentacoesCSV(list, db);
     triggerFileDownload(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `R2T_movimentacoes_${new Date().toISOString().slice(0, 10)}.csv`
+      `R2T_ALMOX_FSA_movimentacoes_${new Date().toISOString().slice(0, 10)}.csv`
     );
     notify('Planilha de movimentações exportada.');
+  };
+
+  const handleGenerateColaboradoresPDF = (list: Colaborador[], useActiveFilter = false) => {
+    if (!list.length) {
+      notify('Nenhum colaborador encontrado para gerar o relatório.', 'error');
+      return;
+    }
+    generateColaboradoresPDF({
+      list,
+      db,
+      activeFilter: useActiveFilter ? filters.colaboradores : undefined,
+    });
+    notify('Relatório de cadastro de colaboradores (PDF) gerado.');
+  };
+
+  const handleExportColaboradoresCSV = (list: Colaborador[]) => {
+    if (!list.length) {
+      notify('Nenhum colaborador encontrado para exportar.', 'error');
+      return;
+    }
+    const csv = buildColaboradoresCSV(list);
+    triggerFileDownload(
+      new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
+      `R2T_ALMOX_FSA_colaboradores_${new Date().toISOString().slice(0, 10)}.csv`
+    );
+    notify('Planilha de colaboradores exportada.');
   };
 
   const handleExportBackupJSON = () => {
     triggerFileDownload(
       new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }),
-      `R2T_Backup_${new Date().toISOString().slice(0, 10)}.json`
+      `R2T_ALMOX_FSA_Backup_${new Date().toISOString().slice(0, 10)}.json`
     );
     notify('Backup JSON baixado.');
   };
@@ -649,7 +684,7 @@ export default function App() {
         prev.auditLog ?? [],
         'Dados da empresa salvos',
         'Sistema',
-        empresa.nome || 'Cabeçalho padrão R2T'
+        empresa.nome || 'Cabeçalho padrão R2T ALMOX.FSA'
       ),
     }));
     notify('Dados da empresa salvos para PDFs e etiquetas.');
@@ -677,7 +712,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen h-screen flex bg-slate-50 text-slate-900 overflow-hidden">
+    <div className="min-h-screen h-screen flex flex-col bg-[#5c0d1e] text-slate-900 overflow-hidden">
       <Sidebar
         currentRoute={route}
         onNavigate={handleNavigate}
@@ -687,56 +722,41 @@ export default function App() {
         overdueLoansCount={overdueLoansCount}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
-        {/* Clean SaaS Top Bar */}
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Abrir menu lateral"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400 font-medium whitespace-nowrap">
-                R2T
-              </span>
-              <span aria-hidden="true" className="hidden sm:inline text-slate-300">
+      <TopBar
+        currentRoute={route}
+        onNavigate={handleNavigate}
+        onOpenMobileMenu={() => setSidebarOpen(true)}
+        alertCount={alertCount}
+        overdueLoansCount={overdueLoansCount}
+      />
+
+      {/* Main Scrollable Viewport with Warehouse Stock Background */}
+      <div className="relative flex-1 flex flex-col overflow-hidden bg-[#5c0d1e]">
+        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          <img
+            src="/src/assets/images/warehouse_stock_bg_1796826947500.jpg"
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-b from-[#3d0814]/70 via-[#5c0d1e]/48 to-[#2c050d]/72"
+          />
+        </div>
+
+        <main className="relative z-10 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <div className="max-w-7xl mx-auto">
+            <div className="flex items-center gap-2 text-sm mb-5 drop-shadow-xs">
+              <span className="text-rose-100 font-medium">R2T ALMOX.FSA</span>
+              <span aria-hidden="true" className="text-rose-200/70">
                 /
               </span>
-              <h1 className="font-display font-semibold text-base sm:text-lg text-slate-900 truncate">
+              <h1 className="font-display font-semibold text-base sm:text-lg text-white">
                 {ROUTE_TITLES[route]}
               </h1>
             </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveModal({ type: 'scanner' })}
-              aria-label="Abrir leitor de QR Code e código de barras"
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <ScanLine className="w-4 h-4 text-blue-600" />
-              <span className="hidden sm:inline">Scanner</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveModal({ type: 'movimentacao' })}
-              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              <Layers className="w-4 h-4" />
-              <span className="hidden sm:inline">Lançar materiais</span>
-              <span className="sm:hidden">Lançar</span>
-            </button>
-          </div>
-        </header>
-
-        {/* Main Scrollable Viewport */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="max-w-7xl mx-auto">
             {route === 'dashboard' && (
               <DashboardView
                 db={db}
@@ -769,6 +789,7 @@ export default function App() {
                 onFilterChange={(k, v) => updateFilter('movimentacoes', k, v)}
                 onClearFilters={() => clearSectionFilter('movimentacoes')}
                 onOpenNew={() => setActiveModal({ type: 'movimentacao' })}
+                onOpenScanner={() => setActiveModal({ type: 'scanner' })}
                 onEdit={(mov) => setActiveModal({ type: 'edit_movimentacao', mov })}
                 onDelete={handleDeleteMovimentacao}
                 onGeneratePDF={handleGeneratePDF}
@@ -831,6 +852,8 @@ export default function App() {
                 onOpenCode={(item) =>
                   setActiveModal({ type: 'code_label', target: { kind: 'colaborador', item } })
                 }
+                onExportPDF={(list) => handleGenerateColaboradoresPDF(list, true)}
+                onExportCSV={handleExportColaboradoresCSV}
                 onImport={() => jumpToImport('colaboradores')}
               />
             )}
@@ -879,10 +902,16 @@ export default function App() {
                 auditLog={db.auditLog ?? []}
                 onSaveEmpresa={handleSaveEmpresa}
                 onExportFullPDF={() => handleGeneratePDF(db.movimentacoes)}
+                onExportColaboradoresPDF={() =>
+                  handleGenerateColaboradoresPDF(db.colaboradores, false)
+                }
                 onExportReposicaoPDF={handleExportReposicaoPDF}
                 onExportProdutosCSV={() => handleExportProdutosCSV(db.produtos)}
                 onExportMovimentacoesCSV={() =>
                   handleExportMovimentacoesCSV(db.movimentacoes)
+                }
+                onExportColaboradoresCSV={() =>
+                  handleExportColaboradoresCSV(db.colaboradores)
                 }
                 onExportBackupJSON={handleExportBackupJSON}
                 onImportBackupJSON={handleImportBackupJSON}
@@ -898,6 +927,9 @@ export default function App() {
         <ProdutoModal
           initial={activeModal.item}
           presetCode={activeModal.presetCode}
+          presetName={activeModal.presetName}
+          presetLookupSource={activeModal.presetLookupSource}
+          presetCategoria={activeModal.presetCategoria}
           existingProdutos={db.produtos}
           categorias={db.categorias}
           onSave={handleSaveProduto}
@@ -974,8 +1006,15 @@ export default function App() {
             setActiveModal({ type: 'code_label', target: { kind: 'colaborador', item } })
           }
           onViewHistory={jumpToMovimentacoesFilter}
-          onCreateProdutoWithCode={(code) =>
-            setActiveModal({ type: 'produto', item: null, presetCode: code })
+          onCreateProdutoWithCode={(payload) =>
+            setActiveModal({
+              type: 'produto',
+              item: null,
+              presetCode: payload.code,
+              presetName: payload.nome,
+              presetLookupSource: payload.sourceLabel,
+              presetCategoria: payload.categoriaSugerida,
+            })
           }
           onClose={() => setActiveModal(null)}
         />

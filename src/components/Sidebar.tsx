@@ -29,24 +29,24 @@ interface NavItem {
   id: RouteId;
   label: string;
   icon: ComponentType<{ className?: string }>;
-  group: 'Operação' | 'Cadastros' | 'Ferramentas';
+  group: 'OPERAÇÃO' | 'CADASTROS' | 'FERRAMENTAS';
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, group: 'Operação' },
-  { id: 'movimentacoes', label: 'Movimentações', icon: ArrowLeftRight, group: 'Operação' },
-  { id: 'emprestimos', label: 'Empréstimos', icon: HandHelping, group: 'Operação' },
-  { id: 'inventario', label: 'Inventário', icon: ClipboardCheck, group: 'Operação' },
-  { id: 'produtos', label: 'Materiais & Estoque', icon: Package, group: 'Cadastros' },
-  { id: 'colaboradores', label: 'Colaboradores', icon: Users, group: 'Cadastros' },
-  { id: 'fornecedores', label: 'Fornecedores', icon: Truck, group: 'Cadastros' },
-  { id: 'etiquetas', label: 'Etiquetas & Códigos', icon: QrCode, group: 'Ferramentas' },
-  { id: 'importacao', label: 'Importar Planilha', icon: UploadCloud, group: 'Ferramentas' },
-  { id: 'categorias', label: 'Categorias & Setores', icon: Tags, group: 'Ferramentas' },
-  { id: 'configuracoes', label: 'Relatórios & Backup', icon: Database, group: 'Ferramentas' },
+  { id: 'dashboard', label: 'DASHBOARD', icon: LayoutDashboard, group: 'OPERAÇÃO' },
+  { id: 'movimentacoes', label: 'MOVIMENTAÇÕES', icon: ArrowLeftRight, group: 'OPERAÇÃO' },
+  { id: 'emprestimos', label: 'EMPRÉSTIMOS', icon: HandHelping, group: 'OPERAÇÃO' },
+  { id: 'inventario', label: 'INVENTÁRIO', icon: ClipboardCheck, group: 'OPERAÇÃO' },
+  { id: 'produtos', label: 'MATERIAIS & ESTOQUE', icon: Package, group: 'CADASTROS' },
+  { id: 'colaboradores', label: 'COLABORADORES', icon: Users, group: 'CADASTROS' },
+  { id: 'fornecedores', label: 'FORNECEDORES', icon: Truck, group: 'CADASTROS' },
+  { id: 'etiquetas', label: 'ETIQUETAS & CÓDIGOS', icon: QrCode, group: 'FERRAMENTAS' },
+  { id: 'importacao', label: 'IMPORTAR PLANILHA', icon: UploadCloud, group: 'FERRAMENTAS' },
+  { id: 'categorias', label: 'CATEGORIAS & SETORES', icon: Tags, group: 'FERRAMENTAS' },
+  { id: 'configuracoes', label: 'RELATÓRIOS & BACKUP', icon: Database, group: 'FERRAMENTAS' },
 ];
 
-const GROUPS: Array<NavItem['group']> = ['Operação', 'Cadastros', 'Ferramentas'];
+const GROUPS: Array<NavItem['group']> = ['OPERAÇÃO', 'CADASTROS', 'FERRAMENTAS'];
 
 export function Sidebar({
   currentRoute,
@@ -67,9 +67,9 @@ export function Sidebar({
       )}
 
       <aside
-        aria-label="Navegação principal"
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ease-out ${
-          isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        aria-label="Menu lateral móvel"
+        className={`lg:hidden fixed inset-y-0 left-0 z-40 w-64 bg-slate-900 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ease-out ${
+          isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="h-16 flex items-center justify-between px-5 border-b border-slate-800/90">
@@ -78,15 +78,18 @@ export function Sidebar({
             onClick={() => onNavigate('dashboard')}
             className="flex items-center gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-md"
           >
-            <div className="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white font-display font-extrabold text-sm tracking-tight shrink-0">
+            <div
+              aria-hidden="true"
+              className="w-9 h-9 bg-[#6b1024] rounded-lg flex items-center justify-center text-white font-display font-extrabold text-xs tracking-tight shrink-0"
+            >
               R2T
             </div>
             <div className="min-w-0">
               <span className="block text-white font-display font-bold text-base leading-tight tracking-tight whitespace-nowrap">
-                R2T
+                R2T ALMOX.FSA
               </span>
               <span className="block text-xs text-slate-400 leading-tight whitespace-nowrap">
-                Almoxarifado
+                Gestão de Estoque
               </span>
             </div>
           </button>
@@ -106,7 +109,7 @@ export function Sidebar({
             const items = NAV_ITEMS.filter((i) => i.group === group);
             return (
               <div key={group}>
-                <p className="px-3 text-xs font-medium text-slate-500 mb-1.5">
+                <p className="px-3 text-[11px] font-semibold tracking-wider text-slate-500 mb-1.5">
                   {group}
                 </p>
                 <div className="space-y-0.5">
@@ -130,9 +133,9 @@ export function Sidebar({
                         type="button"
                         onClick={() => onNavigate(item.id)}
                         aria-current={active ? 'page' : undefined}
-                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold tracking-wide transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
                           active
-                            ? 'bg-blue-600 text-white'
+                            ? 'bg-[#6b1024] text-white'
                             : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                         }`}
                       >
@@ -166,7 +169,7 @@ export function Sidebar({
         <div className="px-4 py-4 border-t border-slate-800/90 space-y-3 text-xs text-slate-500">
           <PWAInstallButton variant="sidebar" />
           <div className="px-1">
-            <p className="text-slate-400 font-medium">R2T Gestão de Estoque</p>
+            <p className="text-slate-400 font-medium">R2T ALMOX.FSA · Estoque</p>
             <p className="mt-0.5">Dados salvos no navegador</p>
           </div>
         </div>

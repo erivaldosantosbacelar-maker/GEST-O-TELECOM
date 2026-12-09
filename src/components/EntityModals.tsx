@@ -18,6 +18,9 @@ import {
 interface ProdutoModalProps {
   initial?: Produto | null;
   presetCode?: string;
+  presetName?: string;
+  presetLookupSource?: string;
+  presetCategoria?: string;
   existingProdutos: Produto[];
   categorias: string[];
   onSave: (data: Omit<Produto, 'id'>, existingId?: string) => void;
@@ -27,20 +30,34 @@ interface ProdutoModalProps {
 export function ProdutoModal({
   initial,
   presetCode,
+  presetName,
+  presetLookupSource,
+  presetCategoria,
   existingProdutos,
   categorias,
   onSave,
   onClose,
 }: ProdutoModalProps) {
-  const isPresetBarcode = Boolean(presetCode && /^\d{8,14}$/.test(presetCode.trim()));
+  const trimmedPreset = (presetCode ?? '').trim();
+  const isPresetBarcode = Boolean(trimmedPreset && /^\d{8,14}$/.test(trimmedPreset));
+  const isPresetUrl = Boolean(trimmedPreset && /^https?:\/\//i.test(trimmedPreset));
+  const initialCategoria =
+    initial?.categoria ??
+    (presetCategoria && categorias.includes(presetCategoria)
+      ? presetCategoria
+      : categorias[0] ?? 'Geral');
+
   const [sku, setSku] = useState(
-    initial?.sku ?? (!isPresetBarcode && presetCode ? presetCode.trim() : '')
+    initial?.sku ??
+      (isPresetBarcode || isPresetUrl
+        ? generateNextSKU(initialCategoria, existingProdutos)
+        : trimmedPreset)
   );
   const [codigoBarras, setCodigoBarras] = useState(
-    initial?.codigoBarras ?? (isPresetBarcode && presetCode ? presetCode.trim() : '')
+    initial?.codigoBarras ?? (isPresetBarcode ? trimmedPreset : '')
   );
-  const [nome, setNome] = useState(initial?.nome ?? '');
-  const [categoria, setCategoria] = useState(initial?.categoria ?? categorias[0] ?? 'Geral');
+  const [nome, setNome] = useState(initial?.nome ?? presetName ?? '');
+  const [categoria, setCategoria] = useState(initialCategoria);
   const [unidade, setUnidade] = useState(initial?.unidade ?? 'UN');
   const [estoque, setEstoque] = useState(String(initial?.estoque ?? 0));
   const [minimo, setMinimo] = useState(String(initial?.minimo ?? 5));
@@ -107,6 +124,23 @@ export function ProdutoModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+          {!initial && (presetName || presetCode) && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+              {presetName ? (
+                <span>
+                  Nome preenchido via{' '}
+                  <strong>{presetLookupSource || 'site do fornecedor'}</strong>. Confira e preencha
+                  os demais dados abaixo.
+                </span>
+              ) : (
+                <span>
+                  Código <strong className="font-mono">{presetCode}</strong> inserido. Preencha o
+                  nome e as demais informações do material.
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <div className="flex items-center justify-between mb-1">
@@ -567,6 +601,7 @@ export function FornecedorModal({
   const [contato, setContato] = useState(initial?.contato ?? '');
   const [telefone, setTelefone] = useState(initial?.telefone ?? '');
   const [email, setEmail] = useState(initial?.email ?? '');
+  const [site, setSite] = useState(initial?.site ?? '');
   const [dataCadastro, setDataCadastro] = useState(initial?.dataCadastro || todayISODate());
 
   useEffect(() => {
@@ -588,6 +623,7 @@ export function FornecedorModal({
         contato: contato.trim(),
         telefone: telefone.trim(),
         email: email.trim(),
+        site: site.trim() || undefined,
         dataCadastro: dataCadastro || todayISODate(),
       },
       initial?.id
@@ -726,6 +762,20 @@ export function FornecedorModal({
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
+          </div>
+
+          <div>
+            <label htmlFor="forn-site" className="block text-xs font-medium text-slate-600 mb-1">
+              Site / Loja online (opcional — usado na busca de códigos bipados)
+            </label>
+            <input
+              id="forn-site"
+              type="text"
+              value={site}
+              onChange={(e) => setSite(e.target.value)}
+              placeholder="Ex: https://www.fornecedor.com.br ou site.com/busca?q={codigo}"
+              className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
           </div>
 
           <div className="pt-4 border-t border-slate-200 flex justify-end gap-2.5">

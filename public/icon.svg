@@ -1,15 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0f172a" />
-  <rect x="48" y="48" width="416" height="416" rx="72" fill="#2563eb" />
+  <rect width="512" height="512" rx="96" fill="#450816" />
+  <rect x="48" y="48" width="416" height="416" rx="72" fill="#6b1024" />
   <text
     x="256"
-    y="286"
+    y="255"
     text-anchor="middle"
     font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
     font-weight="800"
-    font-size="168"
-    letter-spacing="-6"
+    font-size="154"
+    letter-spacing="-5"
     fill="#ffffff"
   >R2T</text>
-  <rect x="136" y="336" width="240" height="18" rx="9" fill="#93c5fd" opacity="0.85" />
+  <rect x="128" y="294" width="256" height="10" rx="5" fill="#fda4af" opacity="0.88" />
+  <text
+    x="256"
+    y="356"
+    text-anchor="middle"
+    font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+    font-weight="700"
+    font-size="44"
+    letter-spacing="2"
+    fill="#ffe4e6"
+  >ALMOX.FSA</text>
 </svg>

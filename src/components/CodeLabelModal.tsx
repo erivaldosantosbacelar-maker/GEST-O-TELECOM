@@ -119,7 +119,7 @@ export function CodeLabelModal({
       await generateCrachasColaboradoresPDF([target.item], empresa);
       onNotify('Crachá QR PDF gerado com sucesso.');
     } else if (qrUrl) {
-      downloadDataUrl(qrUrl, `R2T_QR_${target.item.id}.png`);
+      downloadDataUrl(qrUrl, `R2T_ALMOX_FSA_QR_${target.item.id}.png`);
       onNotify('Imagem QR Code baixada.');
     }
   };
@@ -165,7 +165,7 @@ export function CodeLabelModal({
           <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
             <div className="px-4 py-2 bg-slate-900 text-white flex items-center justify-between text-xs">
               <span className="font-display font-semibold tracking-tight truncate">
-                {empresa.nome || 'R2T — Almoxarifado'}
+                {empresa.nome || 'R2T ALMOX.FSA — Almoxarifado'}
               </span>
               <span className="font-mono text-slate-300 shrink-0">
                 Cad. {formatDateOnly(target.item.dataCadastro)}
@@ -227,7 +227,7 @@ export function CodeLabelModal({
               <button
                 type="button"
                 onClick={() =>
-                  downloadDataUrl(qrUrl, `R2T_QR_${barcodeValue || target.item.id}.png`)
+                  downloadDataUrl(qrUrl, `R2T_ALMOX_FSA_QR_${barcodeValue || target.item.id}.png`)
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
               >
@@ -239,7 +239,7 @@ export function CodeLabelModal({
               <button
                 type="button"
                 onClick={() =>
-                  downloadDataUrl(barcodeUrl, `R2T_BAR_${barcodeValue || target.item.id}.png`)
+                  downloadDataUrl(barcodeUrl, `R2T_ALMOX_FSA_BAR_${barcodeValue || target.item.id}.png`)
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap"
               >

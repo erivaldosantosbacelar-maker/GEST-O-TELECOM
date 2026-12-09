@@ -15,12 +15,12 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'R2T — Gestão de Almoxarifado',
-          short_name: 'R2T Estoque',
+          name: 'R2T ALMOX.FSA — Gestão de Almoxarifado',
+          short_name: 'R2T ALMOX.FSA',
           description: 'Controle profissional de almoxarifado com scanner QR/EAN-13, movimentações, empréstimos, inventário e relatórios PDF.',
           lang: 'pt-BR',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#5c0d1e',
+          background_color: '#5c0d1e',
           display: 'standalone',
           start_url: '/',
           scope: '/',
@@ -48,7 +48,8 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallbackDenylist: [/^\/api\//],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

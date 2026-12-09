@@ -172,7 +172,12 @@ export function FornecedoresView({
                     {f.cnpj}
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-900">
-                    {f.nome}
+                    <div>{f.nome}</div>
+                    {f.site && (
+                      <div className="text-[11px] font-mono text-slate-400 truncate max-w-[220px]">
+                        {f.site}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
                     {f.categoria}

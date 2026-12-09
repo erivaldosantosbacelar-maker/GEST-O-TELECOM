@@ -29,21 +29,21 @@ const TARGET_META: Record<
     desc: 'Importa catálogo, preços e saldos iniciais',
     cols: 'SKU, Nome, Categoria, Unidade, Estoque, Minimo, Preco, Local',
     keyLabel: 'SKU',
-    filename: 'Modelo_Materiais_R2T.xlsx',
+    filename: 'Modelo_Materiais_R2T_ALMOX_FSA.xlsx',
   },
   colaboradores: {
     label: 'Colaboradores',
     desc: 'Importa lista de funcionários, matrículas e setores',
     cols: 'Matricula, Nome, Setor, Cargo, Contato, Status',
     keyLabel: 'Matrícula',
-    filename: 'Modelo_Colaboradores_R2T.xlsx',
+    filename: 'Modelo_Colaboradores_R2T_ALMOX_FSA.xlsx',
   },
   fornecedores: {
     label: 'Fornecedores',
     desc: 'Importa parceiros, CNPJs e dados de contato',
     cols: 'CNPJ, Nome, Categoria, Contato, Telefone, Email',
     keyLabel: 'CNPJ',
-    filename: 'Modelo_Fornecedores_R2T.xlsx',
+    filename: 'Modelo_Fornecedores_R2T_ALMOX_FSA.xlsx',
   },
 };
 
@@ -368,7 +368,7 @@ export function ImportacaoView({
               className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors"
             >
               <Check className="w-4 h-4" />
-              Confirmar e gravar no R2T
+              Confirmar e gravar no R2T ALMOX.FSA
             </button>
           </div>
         </div>

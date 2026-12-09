@@ -6,7 +6,6 @@ import {
   Plus,
   QrCode,
   RotateCcw,
-  ScanLine,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -76,8 +75,8 @@ export function ProdutosView({
               onClick={onOpenScanner}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
-              <ScanLine className="w-3.5 h-3.5 text-blue-600" />
-              Escanear
+              <QrCode className="w-3.5 h-3.5 text-[#6b1024]" />
+              QR Code
             </button>
             <button
               type="button"
