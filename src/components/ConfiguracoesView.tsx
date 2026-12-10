@@ -1,7 +1,7 @@
 import { Download, FileSpreadsheet, FileText, ShoppingCart, Upload, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import type { AuditEntry, EmpresaConfig } from '../types/warehouse';
+import type { AuditEntry, EmpresaConfig, MaterialReportGroup } from '../types/warehouse';
 import { formatDate } from '../utils/warehouseLogic';
 import { PWAInstallButton } from './PWAInstallModal';
 
@@ -11,6 +11,7 @@ interface ConfiguracoesViewProps {
   onSaveEmpresa: (empresa: EmpresaConfig) => void;
   onExportFullPDF: () => void;
   onExportColaboradoresPDF: () => void;
+  onExportMaterialGroupPDF: (group: MaterialReportGroup) => void;
   onExportReposicaoPDF: () => void;
   onExportProdutosCSV: () => void;
   onExportMovimentacoesCSV: () => void;
@@ -26,6 +27,7 @@ export function ConfiguracoesView({
   onSaveEmpresa,
   onExportFullPDF,
   onExportColaboradoresPDF,
+  onExportMaterialGroupPDF,
   onExportReposicaoPDF,
   onExportProdutosCSV,
   onExportMovimentacoesCSV,
@@ -80,6 +82,30 @@ export function ConfiguracoesView({
             >
               <Users className="w-4 h-4 text-rose-600" />
               Cadastro de Colaboradores (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportMaterialGroupPDF('epi')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-rose-600" />
+              EPI com CA e Validade (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportMaterialGroupPDF('epc')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-rose-600" />
+              EPC com CA e Validade (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportMaterialGroupPDF('ferramental')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-rose-600" />
+              Ferramental (PDF)
             </button>
             <button
               type="button"

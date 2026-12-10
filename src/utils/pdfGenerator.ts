@@ -4,6 +4,7 @@ import type {
   Colaborador,
   ColaboradoresFilter,
   Emprestimo,
+  MaterialReportGroup,
   Movimentacao,
   MovimentacoesFilter,
   Produto,
@@ -17,10 +18,12 @@ import {
 } from './codeGenerator';
 import {
   computePurchaseSuggestions,
+  filterProdutosByReportGroup,
   formatCurrency,
   formatDate,
   formatDateOnly,
   formatQuantity,
+  getCaComplianceStatus,
   normalizeKey,
 } from './warehouseLogic';
 
@@ -647,3 +650,254 @@ export function generateColaboradoresPDF({
   doc.save(`R2T_ALMOX_FSA_Cadastro_Colaboradores_${nowIso.slice(0, 10)}.pdf`);
   return true;
 }
+
+// --- Relatórios por Grupo (EPI, EPC com CA/Validade do CA e Ferramental) ---
+
+export function generateMaterialGroupPDF(
+  group: MaterialReportGroup,
+  db: WarehouseDB
+): boolean {
+  const items = filterProdutosByReportGroup(db.produtos, group);
+  if (!items.length) return false;
+
+  const sorted = [...items].sort((a, b) =>
+    a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+  );
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const nowIso = new Date().toISOString();
+
+  if (group === 'epi' || group === 'epc') {
+    const labelGroup = group === 'epi' ? 'EPI' : 'EPC';
+    drawHeader(doc, `RELATÓRIO DE ${labelGroup} — CA E VALIDADES DO CA`, db.empresa);
+
+    const rowsWithCa = sorted.map((p) => ({
+      produto: p,
+      caInfo: getCaComplianceStatus(p),
+    }));
+
+    const totalUnidades = sorted.reduce((acc, p) => acc + Number(p.estoque || 0), 0);
+    const validos = rowsWithCa.filter((r) => r.caInfo.statusKind === 'ok').length;
+    const vencendo = rowsWithCa.filter((r) => r.caInfo.statusKind === 'vencendo').length;
+    const irregulares = rowsWithCa.filter(
+      (r) =>
+        r.caInfo.statusKind === 'vencido' ||
+        r.caInfo.statusKind === 'sem_ca' ||
+        r.caInfo.statusKind === 'sem_validade'
+    ).length;
+
+    doc.setTextColor(30, 41, 59);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(14, 32, pageWidth - 28, 20, 2, 2, 'FD');
+
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Data de Emissão:', 18, 38.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(formatDate(nowIso), 46, 38.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Total de ${labelGroup}s:`, 108, 38.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`${sorted.length} itens (${formatQuantity(totalUnidades)} un)`, 134, 38.5);
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Situação dos CAs:', 18, 45.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Válidos: ${validos}   |   A vencer (<=30d): ${vencendo}   |   Vencidos ou pendentes: ${irregulares}`,
+      49,
+      45.5
+    );
+
+    autoTable(doc, {
+      startY: 57,
+      head: [
+        [
+          'SKU',
+          `Descrição do ${labelGroup}`,
+          'CA',
+          'Validade do CA',
+          'Situação CA',
+          'Local',
+          'Saldo',
+        ],
+      ],
+      body: rowsWithCa.map(({ produto: p, caInfo }) => [
+        p.sku,
+        p.nome,
+        caInfo.ca || 'Não informado',
+        caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : 'Não informada',
+        caInfo.statusLabel,
+        p.local || '-',
+        `${formatQuantity(p.estoque)} ${p.unidade}`,
+      ]),
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.7,
+        cellPadding: 2.5,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+      },
+      headStyles: {
+        fillColor: [30, 64, 175],
+        textColor: 255,
+        fontStyle: 'bold',
+        fontSize: 8,
+      },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      columnStyles: {
+        0: { cellWidth: 19, fontStyle: 'bold' },
+        1: { cellWidth: 'auto' },
+        2: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 28, halign: 'center' },
+        4: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        5: { cellWidth: 18 },
+        6: { cellWidth: 20, halign: 'right' },
+      },
+      didParseCell(data) {
+        if (data.section === 'body' && (data.column.index === 2 || data.column.index === 3 || data.column.index === 4)) {
+          const entry = rowsWithCa[data.row.index];
+          if (!entry) return;
+          const kind = entry.caInfo.statusKind;
+          if (kind === 'vencido' || kind === 'sem_ca') {
+            data.cell.styles.textColor = [185, 28, 28];
+          } else if (kind === 'vencendo' || kind === 'sem_validade') {
+            data.cell.styles.textColor = [180, 83, 9];
+          } else if (data.column.index === 4) {
+            data.cell.styles.textColor = [4, 120, 87];
+          }
+        }
+      },
+      margin: { left: 14, right: 14, bottom: 24 },
+    });
+
+    const lastY =
+      ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 70) + 8;
+    if (lastY + 14 < pageHeight - 12) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Nota de conformidade: Este relatório consolida os registros de ${labelGroup} com número de Certificado de Aprovação (CA) e respectiva data de validade.`,
+        14,
+        lastY
+      );
+    }
+
+    drawPageFooters(doc, nowIso);
+    doc.save(`R2T_ALMOX_FSA_Relatorio_${labelGroup}_CA_${nowIso.slice(0, 10)}.pdf`);
+    return true;
+  }
+
+  // Ferramental
+  drawHeader(doc, 'RELATÓRIO DE FERRAMENTAL E EQUIPAMENTOS', db.empresa);
+
+  const openLoansMap = new Map<string, number>();
+  for (const emp of db.emprestimos ?? []) {
+    if (emp.status === 'Em aberto') {
+      openLoansMap.set(emp.produtoId, (openLoansMap.get(emp.produtoId) ?? 0) + Number(emp.quantidade || 0));
+    }
+  }
+
+  const totalUnidades = sorted.reduce((acc, p) => acc + Number(p.estoque || 0), 0);
+  const totalCautela = sorted.reduce((acc, p) => acc + (openLoansMap.get(p.id) ?? 0), 0);
+  const criticos = sorted.filter((p) => Number(p.estoque) <= Number(p.minimo)).length;
+  const valorTotal = sorted.reduce(
+    (acc, p) => acc + Number(p.estoque || 0) * Number(p.preco || 0),
+    0
+  );
+
+  doc.setTextColor(30, 41, 59);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(226, 232, 240);
+  doc.roundedRect(14, 32, pageWidth - 28, 20, 2, 2, 'FD');
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('Data de Emissão:', 18, 38.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(formatDate(nowIso), 46, 38.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Itens Cadastrados:', 108, 38.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`${sorted.length} (${formatQuantity(totalUnidades)} un em estoque)`, 139, 38.5);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Resumo Ferramental:', 18, 45.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    `Em cautela: ${formatQuantity(totalCautela)} un   |   Estoque crítico: ${criticos}   |   Valor total: ${formatCurrency(valorTotal)}`,
+    53,
+    45.5
+  );
+
+  autoTable(doc, {
+    startY: 57,
+    head: [['SKU', 'Ferramenta / Equipamento', 'Patrimônio / Lote', 'Local', 'Saldo', 'Cautela', 'Mín.', 'Valor Total']],
+    body: sorted.map((p) => {
+      const emCautela = openLoansMap.get(p.id) ?? 0;
+      const valItem = Number(p.estoque || 0) * Number(p.preco || 0);
+      return [
+        p.sku,
+        p.nome,
+        p.lote || '-',
+        p.local || '-',
+        `${formatQuantity(p.estoque)} ${p.unidade}`,
+        emCautela > 0 ? `${formatQuantity(emCautela)} ${p.unidade}` : '0',
+        formatQuantity(p.minimo),
+        formatCurrency(valItem),
+      ];
+    }),
+    foot: [['', '', '', '', '', '', 'TOTAL:', formatCurrency(valorTotal)]],
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 7.7,
+      cellPadding: 2.5,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+    },
+    headStyles: {
+      fillColor: [30, 64, 175],
+      textColor: 255,
+      fontStyle: 'bold',
+      fontSize: 8,
+    },
+    footStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    columnStyles: {
+      0: { cellWidth: 20, fontStyle: 'bold' },
+      1: { cellWidth: 'auto' },
+      2: { cellWidth: 24 },
+      3: { cellWidth: 18 },
+      4: { cellWidth: 19, halign: 'right' },
+      5: { cellWidth: 18, halign: 'center' },
+      6: { cellWidth: 14, halign: 'right' },
+      7: { cellWidth: 24, halign: 'right' },
+    },
+    didParseCell(data) {
+      if (data.section === 'body' && data.column.index === 4) {
+        const p = sorted[data.row.index];
+        if (p && Number(p.estoque) <= Number(p.minimo)) {
+          data.cell.styles.textColor = [185, 28, 28];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    },
+    margin: { left: 14, right: 14, bottom: 20 },
+  });
+
+  drawPageFooters(doc, nowIso);
+  doc.save(`R2T_ALMOX_FSA_Relatorio_Ferramental_${nowIso.slice(0, 10)}.pdf`);
+  return true;
+}
+

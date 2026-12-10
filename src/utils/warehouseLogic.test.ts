@@ -21,6 +21,7 @@ import {
   buildColaboradoresCSV,
   buildMovimentacoesCSV,
   buildProdutosCSV,
+  classifyMaterialReportGroup,
   computeCategoryBreakdown,
   computeDashboardKPIs,
   computeEAN13CheckDigit,
@@ -32,10 +33,12 @@ import {
   filterFornecedores,
   filterMovimentacoes,
   filterProdutos,
+  filterProdutosByReportGroup,
   formatDateOnly,
   generateEAN13,
   generateNextMatricula,
   generateNextSKU,
+  getCaComplianceStatus,
   getExpiryStatus,
   isValidEAN13,
   mapImportedRows,
@@ -497,4 +500,44 @@ test('exported CSVs round-trip cleanly through exact import without fabricating 
   assert.equal(inserted?.matricula, '000999');
   assert.equal(inserted?.dataCadastro, '2022-08-19');
 });
+
+test('EPI, EPC, and Ferramental classification and CA / Validade do CA compliance work accurately', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const db = createDefaultDB(now);
+
+  assert.equal(filterProdutosByReportGroup(db.produtos, 'epi').length, 2);
+  assert.equal(filterProdutosByReportGroup(db.produtos, 'ferramental').length, 2);
+  assert.equal(filterProdutosByReportGroup(db.produtos, 'epc').length, 0);
+
+  assert.equal(
+    classifyMaterialReportGroup({ categoria: 'EPCs', sku: 'EPC-001', nome: 'Trava-Quedas Retrátil' }),
+    'epc'
+  );
+  assert.equal(
+    classifyMaterialReportGroup({ categoria: 'Proteção Coletiva', sku: 'MAT-099', nome: 'Cone Refletivo' }),
+    'epc'
+  );
+  assert.equal(
+    classifyMaterialReportGroup({ categoria: 'Ferramentas', sku: 'FER-031', nome: 'Furadeira' }),
+    'ferramental'
+  );
+
+  // Explicit CA + Validade CA
+  const okCa = getCaComplianceStatus(db.produtos[0], now);
+  assert.equal(okCa.ca, '35842');
+  assert.equal(okCa.statusKind, 'ok');
+
+  // Legacy numeric CA inside lote + validade
+  const legacyCa = getCaComplianceStatus({ lote: '41234', validade: '2026-06-25' }, now);
+  assert.equal(legacyCa.ca, '41234');
+  assert.equal(legacyCa.validadeCa, '2026-06-25');
+  assert.equal(legacyCa.statusKind, 'vencendo');
+
+  const expiredCa = getCaComplianceStatus({ ca: '99881', validadeCa: '2026-05-01' }, now);
+  assert.equal(expiredCa.statusKind, 'vencido');
+
+  const missingCa = getCaComplianceStatus({ lote: 'LT-2026', validadeCa: '' }, now);
+  assert.equal(missingCa.statusKind, 'sem_ca');
+});
+
 

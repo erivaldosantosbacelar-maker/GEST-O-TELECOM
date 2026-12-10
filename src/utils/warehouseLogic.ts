@@ -9,6 +9,7 @@ import type {
   ImportTarget,
   ImportedRow,
   InventarioRegistro,
+  MaterialReportGroup,
   Movimentacao,
   MovimentacoesFilter,
   NewColaboradorRow,
@@ -177,6 +178,115 @@ export function getExpiryStatus(validade?: string, nowMs: number = Date.now()): 
   if (diffDays < 0) return 'vencido';
   if (diffDays <= 30) return 'vencendo';
   return 'ok';
+}
+
+export function classifyMaterialReportGroup(
+  p: Pick<Produto, 'categoria' | 'sku' | 'nome'>
+): MaterialReportGroup | null {
+  const cat = normalizeText(p.categoria);
+  const sku = normalizeText(p.sku);
+  if (
+    /\bepis?\b/.test(cat) ||
+    cat.includes('protecao individual') ||
+    sku.startsWith('epi')
+  ) {
+    return 'epi';
+  }
+  if (
+    /\bepcs?\b/.test(cat) ||
+    cat.includes('protecao coletiva') ||
+    sku.startsWith('epc')
+  ) {
+    return 'epc';
+  }
+  if (
+    cat.includes('ferrament') ||
+    cat.includes('ferramental') ||
+    cat.includes('ferramentaria') ||
+    sku.startsWith('fer')
+  ) {
+    return 'ferramental';
+  }
+  return null;
+}
+
+export function filterProdutosByReportGroup(
+  produtos: Produto[],
+  group: MaterialReportGroup
+): Produto[] {
+  return produtos.filter((p) => classifyMaterialReportGroup(p) === group);
+}
+
+export function getProdutoCA(p: Pick<Produto, 'ca' | 'lote'>): string {
+  const explicitCa = (p.ca ?? '').trim();
+  if (explicitCa) return explicitCa;
+  const legacyLote = (p.lote ?? '').trim();
+  if (/^\d{4,7}$/.test(legacyLote) || /^ca[\s:-]*/i.test(legacyLote)) {
+    return legacyLote.replace(/^ca[\s:-]*/i, '').trim();
+  }
+  return '';
+}
+
+export function getProdutoValidadeCA(
+  p: Pick<Produto, 'validadeCa' | 'validade'>
+): string {
+  const explicit = (p.validadeCa ?? '').trim();
+  if (explicit) return explicit;
+  return (p.validade ?? '').trim();
+}
+
+export interface CaComplianceInfo {
+  ca: string;
+  validadeCa: string;
+  statusLabel: string;
+  statusKind: 'ok' | 'vencendo' | 'vencido' | 'sem_ca' | 'sem_validade';
+}
+
+export function getCaComplianceStatus(
+  p: Pick<Produto, 'ca' | 'lote' | 'validadeCa' | 'validade'>,
+  nowMs: number = Date.now()
+): CaComplianceInfo {
+  const ca = getProdutoCA(p);
+  const validadeCa = getProdutoValidadeCA(p);
+  if (!ca) {
+    return {
+      ca: '',
+      validadeCa,
+      statusLabel: 'Sem CA',
+      statusKind: 'sem_ca',
+    };
+  }
+  if (!validadeCa) {
+    return {
+      ca,
+      validadeCa: '',
+      statusLabel: 'Sem validade',
+      statusKind: 'sem_validade',
+    };
+  }
+  const exp = getExpiryStatus(validadeCa, nowMs);
+  if (exp === 'vencido') {
+    return {
+      ca,
+      validadeCa,
+      statusLabel: 'CA Vencido',
+      statusKind: 'vencido',
+    };
+  }
+  if (exp === 'vencendo') {
+    return {
+      ca,
+      validadeCa,
+      statusLabel: 'Vence em <=30d',
+      statusKind: 'vencendo',
+    };
+  }
+  return {
+    ca,
+    validadeCa,
+    statusLabel: 'Válido',
+    statusKind: 'ok',
+  };
 }
 
 export function isEmprestimoAtrasado(emp: Emprestimo, todayStr: string = todayISODate()): boolean {
@@ -1091,13 +1201,23 @@ export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
     },
     {
       field: 'lote',
-      label: 'Lote / CA',
-      aliases: ['lote', 'batch', 'ca', 'loteca'],
+      label: 'Lote',
+      aliases: ['lote', 'batch', 'loteca'],
     },
     {
       field: 'validade',
-      label: 'Validade',
+      label: 'Validade do material',
       aliases: ['validade', 'vencimento', 'datavalidade', 'datadevalidade', 'datavencimento'],
+    },
+    {
+      field: 'ca',
+      label: 'CA (EPI / EPC)',
+      aliases: ['ca', 'nrca', 'numca', 'numeroca', 'codigoca', 'certificadoaprovacao'],
+    },
+    {
+      field: 'validadeCa',
+      label: 'Validade do CA',
+      aliases: ['validadeca', 'validadedoca', 'vencimentoca', 'dtvalidadeca', 'datavalidadeca'],
     },
     {
       field: 'dataCadastro',
@@ -1401,6 +1521,8 @@ export function mapImportedRows(
       const rawId = getField('id');
       const rawCad = getField('dataCadastro');
       const rawVal = getField('validade');
+      const rawCa = getField('ca');
+      const rawValCa = getField('validadeCa');
       const rawEstoque = getField('estoque', '0');
       const rawMinimo = getField('minimo', '5');
       const rawPreco = getField('preco', '0');
@@ -1417,6 +1539,8 @@ export function mapImportedRows(
         local: getField('local'),
         lote: getField('lote'),
         validade: parseFlexibleDateToISO(rawVal),
+        ...(rawCa ? { ca: rawCa } : {}),
+        ...(rawValCa ? { validadeCa: parseFlexibleDateToISO(rawValCa) } : {}),
         dataCadastro: parseFlexibleDateToISO(rawCad),
       };
       mapped.push(item);
@@ -1594,7 +1718,7 @@ function csvCell(val: unknown): string {
 
 export function buildProdutosCSV(produtos: Produto[]): string {
   const header =
-    'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;Data de Cadastro';
+    'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Data de Cadastro';
   const lines = produtos.map((p) =>
     [
       csvCell(p.sku),
@@ -1608,6 +1732,8 @@ export function buildProdutosCSV(produtos: Produto[]): string {
       csvCell(p.local || ''),
       csvCell(p.lote || ''),
       csvCell(formatDateOnly(p.validade)),
+      csvCell(p.ca || ''),
+      csvCell(formatDateOnly(p.validadeCa)),
       csvCell(formatDateOnly(p.dataCadastro)),
     ].join(';')
   );

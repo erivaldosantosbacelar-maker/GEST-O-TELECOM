@@ -34,6 +34,7 @@ import type {
   Fornecedor,
   ImportTarget,
   ImportedRow,
+  MaterialReportGroup,
   Movimentacao,
   Produto,
   RouteId,
@@ -43,6 +44,7 @@ import type {
 } from './types/warehouse';
 import {
   generateColaboradoresPDF,
+  generateMaterialGroupPDF,
   generateMovimentacoesPDF,
   generateReposicaoPDF,
 } from './utils/pdfGenerator';
@@ -637,6 +639,27 @@ export default function App() {
     notify('Relatório de cadastro de colaboradores (PDF) gerado.');
   };
 
+  const handleGenerateMaterialGroupPDF = (group: MaterialReportGroup) => {
+    const labelMap: Record<MaterialReportGroup, string> = {
+      epi: 'EPI',
+      epc: 'EPC',
+      ferramental: 'Ferramental',
+    };
+    const ok = generateMaterialGroupPDF(group, db);
+    if (!ok) {
+      notify(
+        `Nenhum item de ${labelMap[group]} cadastrado para gerar o relatório PDF.`,
+        'info'
+      );
+      return;
+    }
+    notify(
+      group === 'ferramental'
+        ? 'Relatório PDF de Ferramental gerado.'
+        : `Relatório PDF de ${labelMap[group]} (com CA e Validade do CA) gerado.`
+    );
+  };
+
   const handleExportColaboradoresCSV = (list: Colaborador[]) => {
     if (!list.length) {
       notify('Nenhum colaborador encontrado para exportar.', 'error');
@@ -832,6 +855,7 @@ export default function App() {
                 onOpenScanner={() => setActiveModal({ type: 'scanner' })}
                 onImport={() => jumpToImport('produtos')}
                 onExportCSV={handleExportProdutosCSV}
+                onExportGroupPDF={handleGenerateMaterialGroupPDF}
               />
             )}
 
@@ -905,6 +929,7 @@ export default function App() {
                 onExportColaboradoresPDF={() =>
                   handleGenerateColaboradoresPDF(db.colaboradores, false)
                 }
+                onExportMaterialGroupPDF={handleGenerateMaterialGroupPDF}
                 onExportReposicaoPDF={handleExportReposicaoPDF}
                 onExportProdutosCSV={() => handleExportProdutosCSV(db.produtos)}
                 onExportMovimentacoesCSV={() =>

@@ -32,6 +32,8 @@ export function createDefaultDB(nowMs: number = Date.now()): WarehouseDB {
         local: 'A1-P02',
         lote: 'LT-2026-04',
         validade: daysAheadDate(nowMs, 180),
+        ca: '35842',
+        validadeCa: daysAheadDate(nowMs, 320),
         dataCadastro: daysAgoDate(nowMs, 95),
       },
       {
@@ -77,6 +79,8 @@ export function createDefaultDB(nowMs: number = Date.now()): WarehouseDB {
         local: 'A1-P05',
         lote: 'CP-119',
         validade: daysAheadDate(nowMs, 365),
+        ca: '31469',
+        validadeCa: daysAheadDate(nowMs, 410),
         dataCadastro: daysAgoDate(nowMs, 48),
       },
       {
@@ -252,7 +256,7 @@ export function createDefaultDB(nowMs: number = Date.now()): WarehouseDB {
         detalhe: 'Entrada de 4 RL de Cabo Flexível 2,5mm Preto (NF 19204)',
       },
     ],
-    categorias: ['EPIs', 'Ferramentas', 'Elétrica', 'Hidráulica', 'Escritório', 'Limpeza'],
+    categorias: ['EPIs', 'EPCs', 'Ferramentas', 'Elétrica', 'Hidráulica', 'Escritório', 'Limpeza'],
     setores: ['Manutenção', 'Produção', 'Logística', 'Administrativo', 'TI', 'Qualidade'],
     empresa: {
       nome: '',
@@ -270,7 +274,7 @@ export function createEmptyDB(): WarehouseDB {
     emprestimos: [],
     inventarios: [],
     auditLog: [],
-    categorias: ['Geral', 'EPIs', 'Ferramentas', 'Escritório'],
+    categorias: ['Geral', 'EPIs', 'EPCs', 'Ferramentas', 'Escritório'],
     setores: ['Administrativo', 'Operacional', 'Logística'],
     empresa: {
       nome: '',

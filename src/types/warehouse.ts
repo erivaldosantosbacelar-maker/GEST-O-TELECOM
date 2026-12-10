@@ -21,6 +21,8 @@ export type ImportTarget = 'produtos' | 'colaboradores' | 'fornecedores';
 
 export type EmprestimoStatus = 'Em aberto' | 'Devolvido';
 
+export type MaterialReportGroup = 'epi' | 'epc' | 'ferramental';
+
 export interface Produto {
   id: string;
   sku: string;
@@ -34,6 +36,8 @@ export interface Produto {
   local: string;
   lote?: string;
   validade?: string;
+  ca?: string;
+  validadeCa?: string;
   dataCadastro?: string;
 }
 

@@ -2,6 +2,7 @@ import {
   Download,
   Edit2,
   FileSpreadsheet,
+  FileText,
   History,
   Plus,
   QrCode,
@@ -9,12 +10,15 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import type { Produto, ProdutosFilter } from '../types/warehouse';
+import type { MaterialReportGroup, Produto, ProdutosFilter } from '../types/warehouse';
 import {
+  classifyMaterialReportGroup,
   filterProdutos,
+  filterProdutosByReportGroup,
   formatCurrency,
   formatDateOnly,
   formatQuantity,
+  getCaComplianceStatus,
   getExpiryStatus,
 } from '../utils/warehouseLogic';
 
@@ -32,6 +36,7 @@ interface ProdutosViewProps {
   onOpenScanner: () => void;
   onImport: () => void;
   onExportCSV: (list: Produto[]) => void;
+  onExportGroupPDF: (group: MaterialReportGroup) => void;
 }
 
 export function ProdutosView({
@@ -48,9 +53,13 @@ export function ProdutosView({
   onOpenScanner,
   onImport,
   onExportCSV,
+  onExportGroupPDF,
 }: ProdutosViewProps) {
   const list = filterProdutos(produtos, filter);
   const hasFilter = Boolean(filter.query || filter.categoria || filter.estoque);
+  const epiCount = filterProdutosByReportGroup(produtos, 'epi').length;
+  const epcCount = filterProdutosByReportGroup(produtos, 'epc').length;
+  const ferramentalCount = filterProdutosByReportGroup(produtos, 'ferramental').length;
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -101,6 +110,38 @@ export function ProdutosView({
             >
               <Plus className="w-3.5 h-3.5" />
               Novo material
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
+          <span className="text-xs font-medium text-slate-500">
+            Relatórios PDF por categoria (EPI e EPC incluem CA e Validade do CA):
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('epi')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF EPI ({epiCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('epc')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF EPC ({epcCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('ferramental')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF Ferramental ({ferramentalCount})
             </button>
           </div>
         </div>
@@ -210,6 +251,9 @@ export function ProdutosView({
               list.map((p) => {
                 const critico = Number(p.estoque) <= Number(p.minimo);
                 const expStatus = getExpiryStatus(p.validade);
+                const group = classifyMaterialReportGroup(p);
+                const showCa = group === 'epi' || group === 'epc' || Boolean(p.ca || p.validadeCa);
+                const caInfo = showCa ? getCaComplianceStatus(p) : null;
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-5 py-3 font-mono text-xs whitespace-nowrap">
@@ -224,8 +268,25 @@ export function ProdutosView({
                       <span className="font-medium text-slate-900 block leading-snug">
                         {p.nome}
                       </span>
-                      {(p.lote || p.validade) && (
+                      {(p.lote || p.validade || caInfo) && (
                         <span className="text-[11px] text-slate-400 font-mono block mt-0.5">
+                          {caInfo && (
+                            <span
+                              className={
+                                caInfo.statusKind === 'vencido' || caInfo.statusKind === 'sem_ca'
+                                  ? 'text-rose-600 font-semibold'
+                                  : caInfo.statusKind === 'vencendo' || caInfo.statusKind === 'sem_validade'
+                                    ? 'text-amber-700 font-semibold'
+                                    : 'text-emerald-700 font-medium'
+                              }
+                            >
+                              {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'}
+                              {caInfo.validadeCa
+                                ? ` · Val. CA ${formatDateOnly(caInfo.validadeCa)}`
+                                : ' · Sem validade CA'}
+                            </span>
+                          )}
+                          {caInfo && (p.lote || p.validade) ? ' · ' : ''}
                           {p.lote ? `Lote ${p.lote}` : ''}
                           {p.lote && p.validade ? ' · ' : ''}
                           {p.validade && (

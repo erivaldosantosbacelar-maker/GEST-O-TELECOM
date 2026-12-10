@@ -9,9 +9,11 @@ import type {
 } from '../types/warehouse';
 import { UNIDADES_MEDIDA } from '../utils/seed';
 import {
+  classifyMaterialReportGroup,
   generateEAN13,
   generateNextMatricula,
   generateNextSKU,
+  getProdutoCA,
   todayISODate,
 } from '../utils/warehouseLogic';
 
@@ -65,7 +67,12 @@ export function ProdutoModal({
   const [local, setLocal] = useState(initial?.local ?? '');
   const [lote, setLote] = useState(initial?.lote ?? '');
   const [validade, setValidade] = useState(initial?.validade ?? '');
+  const [ca, setCa] = useState(initial ? initial.ca || getProdutoCA(initial) : '');
+  const [validadeCa, setValidadeCa] = useState(initial?.validadeCa ?? '');
   const [dataCadastro, setDataCadastro] = useState(initial?.dataCadastro || todayISODate());
+
+  const modalGroup = classifyMaterialReportGroup({ categoria, sku, nome });
+  const isEpiOrEpc = modalGroup === 'epi' || modalGroup === 'epc';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -91,6 +98,8 @@ export function ProdutoModal({
         local: local.trim(),
         lote: lote.trim(),
         validade: validade.trim(),
+        ca: ca.trim(),
+        validadeCa: validadeCa.trim(),
         dataCadastro: dataCadastro || todayISODate(),
       },
       initial?.id
@@ -306,10 +315,45 @@ export function ProdutoModal({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="prod-ca" className="text-xs font-medium text-slate-600">
+                  CA — Certificado de Aprovação {isEpiOrEpc ? '*' : '(EPI / EPC)'}
+                </label>
+                {isEpiOrEpc && (
+                  <span className="text-[10px] font-medium text-rose-700">
+                    Obrigatório p/ relatório EPI/EPC
+                  </span>
+                )}
+              </div>
+              <input
+                id="prod-ca"
+                type="text"
+                value={ca}
+                onChange={(e) => setCa(e.target.value)}
+                placeholder="Ex: 35842"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="prod-validade-ca" className="block text-xs font-medium text-slate-600 mb-1">
+                Validade do CA {isEpiOrEpc ? '*' : ''}
+              </label>
+              <input
+                id="prod-validade-ca"
+                type="date"
+                value={validadeCa}
+                onChange={(e) => setValidadeCa(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
             <div>
               <label htmlFor="prod-lote" className="block text-xs font-medium text-slate-600 mb-1">
-                Lote / CA (EPI)
+                Lote / Patrimônio
               </label>
               <input
                 id="prod-lote"
@@ -322,7 +366,7 @@ export function ProdutoModal({
             </div>
             <div>
               <label htmlFor="prod-validade" className="block text-xs font-medium text-slate-600 mb-1">
-                Validade
+                Validade do material
               </label>
               <input
                 id="prod-validade"

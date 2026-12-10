@@ -10,6 +10,8 @@ export function hydrateWarehouseDB(parsed: Partial<WarehouseDB>): WarehouseDB {
       codigoBarras: p.codigoBarras ?? '',
       lote: p.lote ?? '',
       validade: p.validade ?? '',
+      ca: p.ca ?? '',
+      validadeCa: p.validadeCa ?? '',
       dataCadastro: p.dataCadastro ?? '',
     })),
     colaboradores: (Array.isArray(parsed.colaboradores) ? parsed.colaboradores : []).map((c) => ({
@@ -27,7 +29,7 @@ export function hydrateWarehouseDB(parsed: Partial<WarehouseDB>): WarehouseDB {
     categorias:
       Array.isArray(parsed.categorias) && parsed.categorias.length > 0
         ? parsed.categorias
-        : ['Geral', 'EPIs', 'Ferramentas', 'Escritório'],
+        : ['Geral', 'EPIs', 'EPCs', 'Ferramentas', 'Escritório'],
     setores:
       Array.isArray(parsed.setores) && parsed.setores.length > 0
         ? parsed.setores
