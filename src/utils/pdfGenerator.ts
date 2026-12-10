@@ -18,11 +18,13 @@ import {
 } from './codeGenerator';
 import {
   buildMaterialReportByColaborador,
+  classifyMaterialReportGroup,
   computePurchaseSuggestions,
   formatCurrency,
   formatDate,
   formatDateOnly,
   formatQuantity,
+  getCaComplianceStatus,
   normalizeKey,
 } from './warehouseLogic';
 
@@ -144,55 +146,189 @@ export function generateMovimentacoesPDF({
   const colMap = new Map(db.colaboradores.map((c) => [c.id, c]));
   const fornMap = new Map(db.fornecedores.map((f) => [f.id, f]));
 
-  const tableRows = list.map((m) => {
+  type MovBucketKey = 'epi' | 'epc' | 'ferramental' | 'outros';
+  const buckets: Record<MovBucketKey, Movimentacao[]> = {
+    epi: [],
+    epc: [],
+    ferramental: [],
+    outros: [],
+  };
+
+  for (const m of list) {
     const prod = prodMap.get(m.produtoId);
-    const colab = colMap.get(m.colaboradorId);
-    const forn = fornMap.get(m.fornecedorId);
-    const obsTexto = [forn ? forn.nome : '', m.obs || ''].filter(Boolean).join(' - ') || '-';
-    return [
-      formatDate(m.data),
-      m.tipo,
-      prod ? prod.sku : '-',
-      prod ? prod.nome : 'Material Removido',
-      `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
-      colab ? `${colab.nome}\n(${colab.setor})` : '-',
-      obsTexto,
-    ];
+    const grp = prod ? classifyMaterialReportGroup(prod) : null;
+    if (grp === 'epi') buckets.epi.push(m);
+    else if (grp === 'epc') buckets.epc.push(m);
+    else if (grp === 'ferramental') buckets.ferramental.push(m);
+    else buckets.outros.push(m);
+  }
+
+  const sectionSpecs: Array<{
+    key: MovBucketKey;
+    title: string;
+    accent: [number, number, number];
+  }> = [
+    { key: 'epi', title: 'CATEGORIA: EPI — EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL (CA E VALIDADE)', accent: [127, 29, 29] },
+    { key: 'epc', title: 'CATEGORIA: EPC — EQUIPAMENTOS DE PROTEÇÃO COLETIVA (CA E VALIDADE)', accent: [153, 27, 27] },
+    { key: 'ferramental', title: 'CATEGORIA: FERRAMENTAL E EQUIPAMENTOS', accent: [30, 64, 175] },
+    { key: 'outros', title: 'DEMAIS CATEGORIAS DE MATERIAIS', accent: [51, 65, 85] },
+  ];
+
+  const activeSections = sectionSpecs.filter((s) => buckets[s.key].length > 0);
+
+  // Add category breakdown strip right above tables
+  let cursorY = singleColab ? 58 : 52;
+  doc.setFontSize(7.8);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(51, 65, 85);
+  const summaryParts = [
+    buckets.epi.length ? `EPI: ${buckets.epi.length}` : '',
+    buckets.epc.length ? `EPC: ${buckets.epc.length}` : '',
+    buckets.ferramental.length ? `Ferramental: ${buckets.ferramental.length}` : '',
+    buckets.outros.length ? `Demais categorias: ${buckets.outros.length}` : '',
+  ].filter(Boolean);
+  doc.text(`Categorias no relatório: ${summaryParts.join('   |   ')}`, 14, cursorY);
+  cursorY += 5;
+
+  activeSections.forEach((sec, idx) => {
+    const rows = buckets[sec.key];
+    if (idx > 0 && cursorY + 34 > pageHeight - 20) {
+      doc.addPage();
+      cursorY = 18;
+    }
+
+    // Category Section Banner
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(14, cursorY, pageWidth - 28, 8, 1, 1, 'FD');
+    doc.setFillColor(...sec.accent);
+    doc.rect(14, cursorY, 3, 8, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`${sec.title} (${rows.length})`, 19, cursorY + 5.3);
+
+    const startY = cursorY + 10;
+
+    if (sec.key === 'epi' || sec.key === 'epc') {
+      const caInfos = rows.map((m) => {
+        const prod = prodMap.get(m.produtoId);
+        return prod ? getCaComplianceStatus(prod) : getCaComplianceStatus({});
+      });
+      autoTable(doc, {
+        startY,
+        head: [['Data / Hora', 'Tipo', 'SKU', 'Material / Categoria', 'CA', 'Validade do CA', 'Qtd', 'Colaborador / Obs']],
+        body: rows.map((m, rIdx) => {
+          const prod = prodMap.get(m.produtoId);
+          const colab = colMap.get(m.colaboradorId);
+          const forn = fornMap.get(m.fornecedorId);
+          const caInfo = caInfos[rIdx];
+          const extra = [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
+            .filter(Boolean)
+            .join(' · ') || '-';
+          return [
+            formatDate(m.data),
+            m.tipo,
+            prod ? prod.sku : '-',
+            prod ? `${prod.nome}\n[${prod.categoria}]` : 'Material Removido',
+            caInfo.ca || 'Não inf.',
+            caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : 'Não inf.',
+            `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
+            extra,
+          ];
+        }),
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.2,
+          cellPadding: 2,
+          textColor: [30, 41, 59],
+          lineColor: [226, 232, 240],
+        },
+        headStyles: {
+          fillColor: sec.accent,
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.3,
+        },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: {
+          0: { cellWidth: 23 },
+          1: { cellWidth: 13, halign: 'center' },
+          2: { cellWidth: 16, fontStyle: 'bold' },
+          3: { cellWidth: 'auto' },
+          4: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+          5: { cellWidth: 27, halign: 'center' },
+          6: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+          7: { cellWidth: 32 },
+        },
+        didParseCell(data) {
+          if (data.section === 'body' && (data.column.index === 4 || data.column.index === 5)) {
+            const info = caInfos[data.row.index];
+            if (!info) return;
+            if (info.statusKind === 'vencido' || info.statusKind === 'sem_ca') {
+              data.cell.styles.textColor = [185, 28, 28];
+            } else if (info.statusKind === 'vencendo' || info.statusKind === 'sem_validade') {
+              data.cell.styles.textColor = [180, 83, 9];
+            }
+          }
+        },
+        margin: { left: 14, right: 14, bottom: 20 },
+      });
+    } else {
+      autoTable(doc, {
+        startY,
+        head: [['Data / Hora', 'Tipo', 'Categoria', 'SKU', 'Material', 'Qtd', 'Colaborador', 'Fornecedor / Obs']],
+        body: rows.map((m) => {
+          const prod = prodMap.get(m.produtoId);
+          const colab = colMap.get(m.colaboradorId);
+          const forn = fornMap.get(m.fornecedorId);
+          const obsTexto = [forn ? forn.nome : '', m.obs || ''].filter(Boolean).join(' - ') || '-';
+          return [
+            formatDate(m.data),
+            m.tipo,
+            prod ? prod.categoria : '-',
+            prod ? prod.sku : '-',
+            prod ? prod.nome : 'Material Removido',
+            `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
+            colab ? `${colab.nome}\n(${colab.setor})` : '-',
+            obsTexto,
+          ];
+        }),
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.3,
+          cellPadding: 2.2,
+          textColor: [30, 41, 59],
+          lineColor: [226, 232, 240],
+        },
+        headStyles: {
+          fillColor: sec.accent,
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.5,
+        },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: {
+          0: { cellWidth: 23 },
+          1: { cellWidth: 13, halign: 'center' },
+          2: { cellWidth: 22, fontStyle: 'bold' },
+          3: { cellWidth: 16 },
+          4: { cellWidth: 'auto' },
+          5: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 28 },
+          7: { cellWidth: 28 },
+        },
+        margin: { left: 14, right: 14, bottom: 20 },
+      });
+    }
+
+    const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
+    cursorY = (lastTable?.finalY ?? startY + 20) + 6;
   });
 
-  autoTable(doc, {
-    startY: singleColab ? 59 : 53,
-    head: [['Data / Hora', 'Tipo', 'SKU', 'Material', 'Qtd', 'Colaborador', 'Fornecedor / Obs']],
-    body: tableRows,
-    theme: 'grid',
-    styles: {
-      font: 'helvetica',
-      fontSize: 7.5,
-      cellPadding: 2.5,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-    },
-    headStyles: {
-      fillColor: [30, 64, 175],
-      textColor: 255,
-      fontStyle: 'bold',
-      fontSize: 8,
-    },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      0: { cellWidth: 26 },
-      1: { cellWidth: 15, halign: 'center' },
-      2: { cellWidth: 18 },
-      3: { cellWidth: 44 },
-      4: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-      5: { cellWidth: 32 },
-      6: { cellWidth: 'auto' },
-    },
-    margin: { left: 14, right: 14, bottom: 20 },
-  });
-
-  const lastTable = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable;
-  let finalY = (lastTable?.finalY ?? 60) + 12;
+  let finalY = cursorY + 4;
 
   if (finalY + 56 > pageHeight - 14) {
     doc.addPage();
@@ -655,10 +791,11 @@ export function generateColaboradoresPDF({
 export function generateMaterialGroupPDF(
   group: MaterialReportGroup,
   db: WarehouseDB,
-  opts?: { colaboradorIds?: string[] }
+  opts?: { colaboradorIds?: string[]; movimentacaoIds?: string[] }
 ): boolean {
   const sections = buildMaterialReportByColaborador(db, group, {
     colaboradorIds: opts?.colaboradorIds,
+    movimentacaoIds: opts?.movimentacaoIds,
   });
   if (!sections.length) return false;
 
@@ -786,7 +923,7 @@ export function generateMaterialGroupPDF(
         body: sec.entries.map((entry) => [
           entry.dateDisplay,
           entry.sku,
-          entry.produtoNome,
+          `${entry.produtoNome}\n[${entry.categoria}]`,
           entry.caCompliance.ca || 'Não informado',
           entry.caCompliance.validadeCa
             ? formatDateOnly(entry.caCompliance.validadeCa)
@@ -858,7 +995,7 @@ export function generateMaterialGroupPDF(
         body: sec.entries.map((entry) => [
           entry.dateDisplay,
           entry.sku,
-          entry.produtoNome,
+          `${entry.produtoNome}\n[${entry.categoria}]`,
           entry.lote,
           `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
           entry.statusLabel,

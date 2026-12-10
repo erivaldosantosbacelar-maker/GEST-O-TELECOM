@@ -62,7 +62,7 @@ export function ConfiguracoesView({
               Relatórios (PDF e Excel)
             </h2>
             <p className="text-sm text-slate-500 mt-1 leading-relaxed">
-              Exporte planilhas compatíveis com Microsoft Excel (.csv), gere o relatório geral de movimentações com assinatura ou a sugestão de compra de itens críticos.
+              Gere relatórios PDF por colaborador com distinção de categorias (EPI e EPC com CA e Validade do CA, Ferramental e Movimentações Gerais) ou exporte planilhas (.csv).
             </p>
           </div>
 

@@ -391,11 +391,11 @@ export default function App() {
       timestamp?: string;
     },
     shouldGeneratePdf: boolean
-  ): boolean => {
+  ): Movimentacao[] | null => {
     const result = applyBatchMovimentacao(db, payload);
     if (!result.ok) {
       notify(result.error, 'error');
-      return false;
+      return null;
     }
 
     setDb(result.db);
@@ -411,10 +411,10 @@ export default function App() {
         db: result.db,
         forcedColab: colab,
       });
-      notify('Comprovante PDF com assinatura gerado.', 'info');
+      notify('Comprovante PDF por categoria com assinatura gerado.', 'info');
     }
 
-    return true;
+    return result.created;
   };
 
   const handleUpdateMovimentacao = (
@@ -641,7 +641,8 @@ export default function App() {
 
   const handleGenerateMaterialGroupPDF = (
     group: MaterialReportGroup,
-    colaboradorIds?: string[]
+    colaboradorIds?: string[],
+    movimentacaoIds?: string[]
   ) => {
     const labelMap: Record<MaterialReportGroup, string> = {
       epi: 'EPI',
@@ -652,7 +653,7 @@ export default function App() {
       colaboradorIds?.length === 1
         ? db.colaboradores.find((c) => c.id === colaboradorIds[0])
         : null;
-    const ok = generateMaterialGroupPDF(group, db, { colaboradorIds });
+    const ok = generateMaterialGroupPDF(group, db, { colaboradorIds, movimentacaoIds });
     if (!ok) {
       notify(
         singleColab
@@ -1010,6 +1011,18 @@ export default function App() {
           initialProdutoId={activeModal.produtoId}
           initialTipo={activeModal.tipo}
           onSubmit={handleBatchMovimentacao}
+          onExportCategoryPDF={(group, colabId, movIds) =>
+            handleGenerateMaterialGroupPDF(group, [colabId], movIds)
+          }
+          onExportComprovantePDF={(movs, colabId) => {
+            const colab = db.colaboradores.find((c) => c.id === colabId) ?? null;
+            if (!movs.length) {
+              notify('Nenhuma movimentação encontrada para gerar o PDF.', 'error');
+              return;
+            }
+            generateMovimentacoesPDF({ list: movs, db, forcedColab: colab });
+            notify('Comprovante PDF por categoria com assinatura gerado.', 'info');
+          }}
           onNotify={notify}
           onClose={() => setActiveModal(null)}
         />

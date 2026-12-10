@@ -18,6 +18,7 @@ import {
 import {
   applyBatchMovimentacao,
   applyInventarioAdjustments,
+  buildColaboradorLoadBreakdown,
   buildColaboradoresCSV,
   buildMaterialReportByColaborador,
   buildMovimentacoesCSV,
@@ -611,6 +612,57 @@ test('buildMaterialReportByColaborador groups EPI, EPC (with CA/Validade), and F
     assert.equal(epcSections[0].colaborador.id, 'C001');
     assert.equal(epcSections[0].entries[0].caCompliance.ca, '44910');
     assert.equal(epcSections[0].entries[0].caCompliance.validadeCa, '2028-12-31');
+  }
+});
+
+test('buildColaboradorLoadBreakdown distinguishes EPI, EPC, Ferramental, and Demais Categorias for launch vs full load', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const db = createDefaultDB(now);
+
+  // Batch launch onto C001 mixing EPI (P001), Ferramental (P002), and Elétrica (P003)
+  const batch = applyBatchMovimentacao(db, {
+    tipo: 'Saída',
+    colaboradorId: 'C001',
+    fornecedorId: '',
+    obs: 'Kit obra',
+    items: [
+      { produtoId: 'P001', quantidade: 1 },
+      { produtoId: 'P002', quantidade: 2 },
+      { produtoId: 'P003', quantidade: 1 },
+    ],
+  });
+  assert.equal(batch.ok, true);
+  if (batch.ok) {
+    const launchOnly = buildColaboradorLoadBreakdown(batch.db, 'C001', {
+      movimentacaoIds: batch.created.map((m) => m.id),
+      nowMs: now,
+    });
+    assert.equal(launchOnly.epi.length, 1);
+    assert.equal(launchOnly.epi[0].categoria, 'EPIs');
+    assert.equal(launchOnly.epi[0].caCompliance.ca, '35842');
+    assert.equal(launchOnly.ferramental.length, 1);
+    assert.equal(launchOnly.ferramental[0].categoria, 'Ferramentas');
+    assert.equal(launchOnly.outros.length, 1);
+    assert.equal(launchOnly.outros[0].categoria, 'Elétrica');
+    assert.equal(launchOnly.epc.length, 0);
+    assert.equal(launchOnly.totalRegistros, 3);
+
+    // Full load includes historical M002 (EPI) + EMP001 (Ferramental) + newly launched 3 items
+    const fullLoad = buildColaboradorLoadBreakdown(batch.db, 'C001', { nowMs: now });
+    assert.equal(fullLoad.epi.length, 2);
+    assert.equal(fullLoad.ferramental.length, 2);
+    assert.equal(fullLoad.outros.length, 1);
+    assert.equal(fullLoad.totalRegistros, 5);
+
+    // Report filtered by launch movimentacaoIds returns only newly launched EPI
+    const scopedEpi = buildMaterialReportByColaborador(batch.db, 'epi', {
+      colaboradorIds: ['C001'],
+      movimentacaoIds: batch.created.map((m) => m.id),
+      nowMs: now,
+    });
+    assert.equal(scopedEpi.length, 1);
+    assert.equal(scopedEpi[0].entries.length, 1);
+    assert.equal(scopedEpi[0].entries[0].categoria, 'EPIs');
   }
 });
 

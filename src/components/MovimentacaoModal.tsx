@@ -1,6 +1,7 @@
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  CheckCircle2,
   FileText,
   Plus,
   ScanLine,
@@ -13,14 +14,20 @@ import type {
   CartItem,
   Colaborador,
   Fornecedor,
+  MaterialReportGroup,
+  Movimentacao,
   Produto,
   ScanMatch,
   TipoMovimentacao,
   WarehouseDB,
 } from '../types/warehouse';
 import {
+  buildColaboradorLoadBreakdown,
+  classifyMaterialReportGroup,
+  formatDateOnly,
   formatQuantity,
   fromDateTimeLocalInput,
+  getCaComplianceStatus,
   normalizeText,
   toDateTimeLocalInput,
 } from '../utils/warehouseLogic';
@@ -44,7 +51,13 @@ interface MovimentacaoModalProps {
       timestamp?: string;
     },
     generatePdf: boolean
-  ) => boolean;
+  ) => Movimentacao[] | null;
+  onExportCategoryPDF: (
+    group: MaterialReportGroup,
+    colaboradorId: string,
+    movimentacaoIds?: string[]
+  ) => void;
+  onExportComprovantePDF: (movs: Movimentacao[], colaboradorId: string) => void;
   onNotify: (text: string, type?: 'success' | 'error' | 'info') => void;
   onClose: () => void;
 }
@@ -58,6 +71,8 @@ export function MovimentacaoModal({
   initialProdutoId = '',
   initialTipo = 'Saída',
   onSubmit,
+  onExportCategoryPDF,
+  onExportComprovantePDF,
   onNotify,
   onClose,
 }: MovimentacaoModalProps) {
@@ -76,6 +91,8 @@ export function MovimentacaoModal({
   const [cart, setCart] = useState<CartItem[]>([]);
   const [pdfRequested, setPdfRequested] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [launchedMovs, setLaunchedMovs] = useState<Movimentacao[] | null>(null);
+  const [reportScope, setReportScope] = useState<'launch' | 'full'>('launch');
 
   useEffect(() => {
     if (scannerOpen) return;
@@ -190,6 +207,44 @@ export function MovimentacaoModal({
     setCart((prev) => prev.filter((item) => item.produtoId !== produtoId));
   };
 
+  const cartCategorySummary = useMemo(() => {
+    const counts = { epi: 0, epc: 0, ferramental: 0, outros: 0 };
+    for (const item of cart) {
+      const prod = prodMap.get(item.produtoId);
+      if (!prod) continue;
+      const grp = classifyMaterialReportGroup(prod);
+      if (grp === 'epi') counts.epi++;
+      else if (grp === 'epc') counts.epc++;
+      else if (grp === 'ferramental') counts.ferramental++;
+      else counts.outros++;
+    }
+    return counts;
+  }, [cart, prodMap]);
+
+  const launchedColab = useMemo(
+    () => colaboradores.find((c) => c.id === colaboradorId) ?? null,
+    [colaboradores, colaboradorId]
+  );
+
+  const launchBreakdown = useMemo(() => {
+    if (!launchedMovs || !colaboradorId) return null;
+    return buildColaboradorLoadBreakdown(db, colaboradorId, {
+      movimentacaoIds: launchedMovs.map((m) => m.id),
+    });
+  }, [db, colaboradorId, launchedMovs]);
+
+  const fullColabBreakdown = useMemo(() => {
+    if (!launchedMovs || !colaboradorId) return null;
+    return buildColaboradorLoadBreakdown(db, colaboradorId);
+  }, [db, colaboradorId, launchedMovs]);
+
+  const fullColabSaidaMovs = useMemo(() => {
+    if (!launchedMovs || !colaboradorId) return [];
+    return db.movimentacoes.filter(
+      (m) => m.colaboradorId === colaboradorId && m.tipo === 'Saída'
+    );
+  }, [db.movimentacoes, colaboradorId, launchedMovs]);
+
   const handleFormSubmit = (e: FormEvent) => {
     e.preventDefault();
 
@@ -201,7 +256,7 @@ export function MovimentacaoModal({
       }
     }
 
-    const ok = onSubmit(
+    const created = onSubmit(
       {
         tipo,
         colaboradorId,
@@ -213,9 +268,26 @@ export function MovimentacaoModal({
       pdfRequested
     );
 
-    if (ok) {
-      onClose();
+    if (created && created.length > 0) {
+      if (tipo === 'Saída') {
+        setLaunchedMovs(created);
+        setReportScope('launch');
+        setCart([]);
+        setSelectedProdId('');
+        setProdSearch('');
+      } else {
+        onClose();
+      }
     }
+  };
+
+  const handleResetForNewLaunch = () => {
+    setLaunchedMovs(null);
+    setCart([]);
+    setObs('');
+    setSelectedProdId('');
+    setProdSearch('');
+    setDataLocal(toDateTimeLocalInput());
   };
 
   return (
@@ -237,21 +309,25 @@ export function MovimentacaoModal({
                 id="mov-modal-title"
                 className="font-display font-semibold text-base text-slate-900"
               >
-                Lançar materiais por colaborador
+                {launchedMovs ? 'Relatórios da carga do colaborador' : 'Lançar materiais por colaborador'}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Adicione itens manualmente ou escaneie QR Code / código de barras
+                {launchedMovs
+                  ? 'Gere os relatórios PDF por categoria após o lançamento na carga do colaborador'
+                  : 'Adicione itens manualmente ou escaneie QR Code / código de barras'}
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setScannerOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap"
-              >
-                <ScanLine className="w-3.5 h-3.5 text-blue-600" />
-                Escanear
-              </button>
+              {!launchedMovs && (
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg whitespace-nowrap"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-blue-600" />
+                  Escanear
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
@@ -263,7 +339,171 @@ export function MovimentacaoModal({
             </div>
           </div>
 
-          {produtos.length === 0 ? (
+          {launchedMovs && launchBreakdown && fullColabBreakdown ? (
+            (() => {
+              const activeBreakdown =
+                reportScope === 'launch' ? launchBreakdown : fullColabBreakdown;
+              const movScopeIds =
+                reportScope === 'launch' ? launchedMovs.map((m) => m.id) : undefined;
+              const comprovanteList =
+                reportScope === 'launch' ? launchedMovs : fullColabSaidaMovs;
+
+              return (
+                <div className="p-6 space-y-5 overflow-y-auto">
+                  <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-3">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-emerald-950">
+                        Lançamento confirmado na carga de{' '}
+                        {launchedColab
+                          ? `${launchedColab.nome} (Mat. ${launchedColab.matricula})`
+                          : 'Colaborador'}
+                      </p>
+                      <p className="text-xs text-emerald-800 mt-0.5">
+                        {launchedMovs.length}{' '}
+                        {launchedMovs.length === 1 ? 'material lançado' : 'materiais lançados'} — selecione o escopo e gere os relatórios PDF separados por categoria abaixo.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs font-semibold text-slate-700">
+                      Itens considerados nos relatórios:
+                    </span>
+                    <div className="inline-flex rounded-lg bg-slate-100 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setReportScope('launch')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                          reportScope === 'launch'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Deste lançamento ({launchBreakdown.totalRegistros})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setReportScope('full')}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                          reportScope === 'full'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Carga completa do colaborador ({fullColabBreakdown.totalRegistros})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={activeBreakdown.epi.length === 0}
+                      onClick={() =>
+                        onExportCategoryPDF('epi', colaboradorId, movScopeIds)
+                      }
+                      className="p-4 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100/70 disabled:opacity-45 disabled:hover:bg-rose-50/60 text-left transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-rose-900">
+                          <FileText className="w-4 h-4 text-rose-600" />
+                          Relatório PDF EPI
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-rose-700">
+                          {activeBreakdown.epi.length} {activeBreakdown.epi.length === 1 ? 'item' : 'itens'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-rose-800/80 mt-1">
+                        Com número do CA, Validade do CA e assinatura do colaborador.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={activeBreakdown.epc.length === 0}
+                      onClick={() =>
+                        onExportCategoryPDF('epc', colaboradorId, movScopeIds)
+                      }
+                      className="p-4 rounded-xl border border-rose-200 bg-rose-50/60 hover:bg-rose-100/70 disabled:opacity-45 disabled:hover:bg-rose-50/60 text-left transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-rose-900">
+                          <FileText className="w-4 h-4 text-rose-600" />
+                          Relatório PDF EPC
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-rose-700">
+                          {activeBreakdown.epc.length} {activeBreakdown.epc.length === 1 ? 'item' : 'itens'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-rose-800/80 mt-1">
+                        Proteção coletiva com CA, Validade do CA e assinatura.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={activeBreakdown.ferramental.length === 0}
+                      onClick={() =>
+                        onExportCategoryPDF('ferramental', colaboradorId, movScopeIds)
+                      }
+                      className="p-4 rounded-xl border border-blue-200 bg-blue-50/60 hover:bg-blue-100/70 disabled:opacity-45 disabled:hover:bg-blue-50/60 text-left transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-950">
+                          <FileText className="w-4 h-4 text-blue-600" />
+                          Relatório PDF Ferramental
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-blue-700">
+                          {activeBreakdown.ferramental.length} {activeBreakdown.ferramental.length === 1 ? 'item' : 'itens'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-blue-900/75 mt-1">
+                        Ferramentas e equipamentos com patrimônio, lote e assinatura.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={comprovanteList.length === 0}
+                      onClick={() => onExportComprovantePDF(comprovanteList, colaboradorId)}
+                      className="p-4 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-45 text-left transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                          <FileText className="w-4 h-4 text-slate-700" />
+                          Comprovante por Categoria (PDF)
+                        </span>
+                        <span className="text-xs font-mono font-semibold text-slate-600">
+                          {comprovanteList.length} {comprovanteList.length === 1 ? 'mov.' : 'movs.'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        PDF completo separando EPI (c/ CA), EPC (c/ CA), Ferramental e demais categorias.
+                      </p>
+                    </button>
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={handleResetForNewLaunch}
+                      className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg"
+                    >
+                      Novo lançamento
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="px-5 py-2 text-sm font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg"
+                    >
+                      Concluir e fechar
+                    </button>
+                  </div>
+                </div>
+              );
+            })()
+          ) : produtos.length === 0 ? (
             <div className="p-8 text-center">
               <p className="text-sm text-slate-600">
                 Cadastre pelo menos um material antes de registrar movimentações.
@@ -505,6 +745,7 @@ export function MovimentacaoModal({
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
                       <tr>
                         <th className="px-3.5 py-2.5">Material</th>
+                        <th className="px-3 py-2.5">Categoria</th>
                         <th className="px-3.5 py-2.5 text-right">Qtd</th>
                         <th className="px-3.5 py-2.5 text-right">Saldo após</th>
                         <th className="px-3.5 py-2.5 text-right">Remover</th>
@@ -513,7 +754,7 @@ export function MovimentacaoModal({
                     <tbody className="divide-y divide-slate-100 bg-white">
                       {cart.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
+                          <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
                             Nenhum material adicionado ainda. Selecione acima, escaneie um código ou clique em{' '}
                             <span className="font-semibold text-slate-600">Adicionar</span>.
                           </td>
@@ -522,6 +763,9 @@ export function MovimentacaoModal({
                         cart.map((item) => {
                           const prod = prodMap.get(item.produtoId);
                           if (!prod) return null;
+                          const grp = classifyMaterialReportGroup(prod);
+                          const showCa = grp === 'epi' || grp === 'epc';
+                          const caInfo = showCa ? getCaComplianceStatus(prod) : null;
                           const saldoPos =
                             tipo === 'Entrada'
                               ? Number(prod.estoque) + item.quantidade
@@ -533,6 +777,33 @@ export function MovimentacaoModal({
                                   {prod.sku}
                                 </span>
                                 {prod.nome}
+                                {caInfo && (
+                                  <span className="block text-[11px] font-mono text-slate-500 mt-0.5">
+                                    {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'} ·{' '}
+                                    {caInfo.validadeCa
+                                      ? `Val. CA ${formatDateOnly(caInfo.validadeCa)}`
+                                      : 'Sem validade CA'}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 whitespace-nowrap">
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    grp === 'epi' || grp === 'epc'
+                                      ? 'text-rose-700'
+                                      : grp === 'ferramental'
+                                        ? 'text-blue-700'
+                                        : 'text-slate-600'
+                                  }`}
+                                >
+                                  {grp === 'epi'
+                                    ? `EPI (${prod.categoria})`
+                                    : grp === 'epc'
+                                      ? `EPC (${prod.categoria})`
+                                      : grp === 'ferramental'
+                                        ? `Ferramental (${prod.categoria})`
+                                        : prod.categoria}
+                                </span>
                               </td>
                               <td
                                 className={`px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
@@ -572,11 +843,35 @@ export function MovimentacaoModal({
 
               {/* Footer Actions */}
               <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {cart.length > 0
-                    ? `${cart.length} ${cart.length === 1 ? 'material na lista' : 'materiais na lista'}`
-                    : 'Você pode adicionar múltiplos itens'}
-                </span>
+                <div className="text-xs font-mono text-slate-500 tabular-nums">
+                  {cart.length > 0 ? (
+                    <span>
+                      {cart.length} {cart.length === 1 ? 'material' : 'materiais'}
+                      {(cartCategorySummary.epi > 0 ||
+                        cartCategorySummary.epc > 0 ||
+                        cartCategorySummary.ferramental > 0 ||
+                        cartCategorySummary.outros > 0) && (
+                        <>
+                          {' · '}
+                          {[
+                            cartCategorySummary.epi ? `EPI: ${cartCategorySummary.epi}` : '',
+                            cartCategorySummary.epc ? `EPC: ${cartCategorySummary.epc}` : '',
+                            cartCategorySummary.ferramental
+                              ? `Ferram.: ${cartCategorySummary.ferramental}`
+                              : '',
+                            cartCategorySummary.outros
+                              ? `Outros: ${cartCategorySummary.outros}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' | ')}
+                        </>
+                      )}
+                    </span>
+                  ) : (
+                    'Você pode adicionar múltiplos itens'
+                  )}
+                </div>
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
