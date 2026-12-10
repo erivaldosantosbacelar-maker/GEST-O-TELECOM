@@ -310,7 +310,9 @@ export function MovimentacoesView({
                                 {' · '}
                                 {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'}
                                 {' · '}
-                                {caInfo.validadeCa ? `Val. CA ${formatDateOnly(caInfo.validadeCa)}` : 'Sem val. CA'}
+                                {caInfo.validadeCa
+                                  ? `Val. CA ${formatDateOnly(caInfo.validadeCa)} (${caInfo.previsaoLabel})`
+                                  : 'Sem val. CA'}
                               </>
                             )}
                           </span>

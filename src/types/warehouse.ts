@@ -50,6 +50,10 @@ export interface Colaborador {
   contato: string;
   status: ColaboradorStatus;
   dataCadastro?: string;
+  numBotina?: string;
+  numCalca?: string;
+  numCamisa?: string;
+  dataDemissao?: string;
 }
 
 export interface Fornecedor {
@@ -73,6 +77,7 @@ export interface Movimentacao {
   colaboradorId: string;
   fornecedorId: string;
   obs: string;
+  motivo?: string;
 }
 
 export interface Emprestimo {
@@ -165,6 +170,7 @@ export interface CartItem {
   ca?: string;
   validadeCa?: string;
   categoria?: string;
+  motivo?: string;
 }
 
 export interface ToastMessage {

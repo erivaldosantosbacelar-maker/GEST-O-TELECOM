@@ -303,7 +303,7 @@ export function ProdutosView({
                             >
                               {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'}
                               {caInfo.validadeCa
-                                ? ` · Val. CA ${formatDateOnly(caInfo.validadeCa)}`
+                                ? ` · Val. CA ${formatDateOnly(caInfo.validadeCa)} (${caInfo.previsaoLabel})`
                                 : ' · Sem validade CA'}
                             </span>
                           )}

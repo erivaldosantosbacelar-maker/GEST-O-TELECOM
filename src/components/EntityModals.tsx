@@ -434,6 +434,10 @@ export function ColaboradorModal({
   const [contato, setContato] = useState(initial?.contato ?? '');
   const [status, setStatus] = useState<ColaboradorStatus>(initial?.status ?? 'Ativo');
   const [dataCadastro, setDataCadastro] = useState(initial?.dataCadastro || todayISODate());
+  const [numBotina, setNumBotina] = useState(initial?.numBotina ?? '');
+  const [numCalca, setNumCalca] = useState(initial?.numCalca ?? '');
+  const [numCamisa, setNumCamisa] = useState(initial?.numCamisa ?? '');
+  const [dataDemissao, setDataDemissao] = useState(initial?.dataDemissao ?? '');
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -455,6 +459,10 @@ export function ColaboradorModal({
         contato: contato.trim(),
         status,
         dataCadastro: dataCadastro || todayISODate(),
+        numBotina: numBotina.trim(),
+        numCalca: numCalca.trim(),
+        numCamisa: numCamisa.trim(),
+        dataDemissao: dataDemissao.trim(),
       },
       initial?.id
     );
@@ -600,6 +608,60 @@ export function ColaboradorModal({
                 required
                 value={dataCadastro}
                 onChange={(e) => setDataCadastro(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+            <div>
+              <label htmlFor="col-botina" className="block text-xs font-medium text-slate-600 mb-1">
+                Nº. Botina
+              </label>
+              <input
+                id="col-botina"
+                type="text"
+                value={numBotina}
+                onChange={(e) => setNumBotina(e.target.value)}
+                placeholder="Ex: 40"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="col-calca" className="block text-xs font-medium text-slate-600 mb-1">
+                Nº. Calça
+              </label>
+              <input
+                id="col-calca"
+                type="text"
+                value={numCalca}
+                onChange={(e) => setNumCalca(e.target.value)}
+                placeholder="Ex: 42"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="col-camisa" className="block text-xs font-medium text-slate-600 mb-1">
+                Nº. Camisa
+              </label>
+              <input
+                id="col-camisa"
+                type="text"
+                value={numCamisa}
+                onChange={(e) => setNumCamisa(e.target.value)}
+                placeholder="Ex: M / G"
+                className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="col-demissao" className="block text-xs font-medium text-slate-600 mb-1">
+                Data Demissão
+              </label>
+              <input
+                id="col-demissao"
+                type="date"
+                value={dataDemissao}
+                onChange={(e) => setDataDemissao(e.target.value)}
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>

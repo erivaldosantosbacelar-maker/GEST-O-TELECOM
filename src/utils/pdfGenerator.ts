@@ -16,6 +16,7 @@ import {
   generateBarcodeDataUrl,
   generateQrDataUrl,
 } from './codeGenerator';
+import type { ColaboradorMaterialReportEntry } from './warehouseLogic';
 import {
   buildMaterialReportByColaborador,
   classifyMaterialReportGroup,
@@ -59,11 +60,11 @@ function drawHeader(doc: jsPDF, title: string, empresa: WarehouseDB['empresa']) 
   doc.text(empresaLine.substring(0, 95), 35, 18.5);
 }
 
-function drawPageFooters(doc: jsPDF, nowIso: string) {
+function drawPageFooters(doc: jsPDF, nowIso: string, fromPage = 1) {
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const totalPages = doc.getNumberOfPages();
-  for (let i = 1; i <= totalPages; i++) {
+  for (let i = fromPage; i <= totalPages; i++) {
     doc.setPage(i);
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
@@ -74,6 +75,347 @@ function drawPageFooters(doc: jsPDF, nowIso: string) {
     );
     doc.text(`Página ${i} de ${totalPages}`, pageWidth - 14, pageHeight - 8, { align: 'right' });
   }
+}
+
+interface SesmetFor001PageOptions {
+  colaborador: Colaborador;
+  entries: ColaboradorMaterialReportEntry[];
+  titleText?: string;
+  itemColumnLabel?: string;
+  empresa: WarehouseDB['empresa'];
+  nowIso: string;
+  startOnNewPage?: boolean;
+}
+
+function drawSesmetFor001FooterRange(
+  doc: jsPDF,
+  fromPage: number,
+  toPage: number,
+  empresa: WarehouseDB['empresa'],
+  nowIso: string
+) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const totalPages = doc.getNumberOfPages();
+  for (let i = fromPage; i <= toPage; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    const leftText = `${empresa.nome ? `${empresa.nome} - ` : ''}Emitido em ${formatDate(nowIso)} - Página ${i} de ${totalPages}`;
+    doc.text(leftText, 10, pageHeight - 8);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text('FOR_001: Controle de Fornecimento de EPI', pageWidth - 10, pageHeight - 10.2, {
+      align: 'right',
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text('11/2/2026 – REV: 00', pageWidth - 10, pageHeight - 6.6, { align: 'right' });
+  }
+}
+
+function drawSesmetFor001Page(
+  doc: jsPDF,
+  {
+    colaborador,
+    entries,
+    titleText = "CONTROLE DE FORNECIMENTO DE EPI's",
+    itemColumnLabel = 'EPI FORNECIDO',
+    empresa,
+    nowIso,
+    startOnNewPage = false,
+  }: SesmetFor001PageOptions
+) {
+  if (startOnNewPage) {
+    doc.addPage();
+  }
+
+  const marginX = 10;
+  const contentW = 190; // A4 210mm - 20mm margins
+
+  // Subtle company identifier above official form frame if configured
+  if (empresa.nome) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(100, 116, 139);
+    const empresaStr = `${empresa.nome}${empresa.cnpj ? ` — CNPJ: ${empresa.cnpj}` : ''}`;
+    doc.text(empresaStr.substring(0, 95), marginX, 7.2);
+  }
+
+  // Title box: CONTROLE DE FORNECIMENTO DE EPI's
+  doc.setDrawColor(51, 65, 85);
+  doc.setLineWidth(0.35);
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, 9, contentW, 8.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(titleText, marginX + contentW / 2, 14.6, { align: 'center' });
+
+  // Collaborator info grid (2 rows matching FOR_001 lines 4-5)
+  doc.setLineWidth(0.25);
+  const row1Y = 19;
+  const rowH = 6.2;
+
+  // Row 1: NOME | Matrícula | Função
+  doc.rect(10, row1Y, 92, rowH, 'D');
+  doc.rect(102, row1Y, 38, rowH, 'D');
+  doc.rect(140, row1Y, 60, rowH, 'D');
+
+  const fitOneLine = (text: string, maxW: number): string => {
+    if (!text) return '';
+    return String(doc.splitTextToSize(text, maxW)[0] ?? '');
+  };
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.3);
+  doc.setTextColor(15, 23, 42);
+  doc.text('NOME:', 11.8, row1Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine(colaborador.nome.toUpperCase(), 77), 22.5, row1Y + 4.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Matrícula:', 103.8, row1Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine(colaborador.matricula || '-', 19), 119.5, row1Y + 4.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Função:', 141.8, row1Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine((colaborador.cargo || '-').toUpperCase(), 44), 154, row1Y + 4.2);
+
+  // Row 2: Nº. Botina | Nº. Calça | Nº. Camisa | Data Demissão
+  const row2Y = row1Y + rowH;
+  doc.rect(10, row2Y, 45, rowH, 'D');
+  doc.rect(55, row2Y, 45, rowH, 'D');
+  doc.rect(100, row2Y, 45, rowH, 'D');
+  doc.rect(145, row2Y, 55, rowH, 'D');
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nº. Botina:', 11.8, row2Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine(colaborador.numBotina || '', 25), 28, row2Y + 4.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nº. Calça:', 56.8, row2Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine(colaborador.numCalca || '', 25.5), 72.5, row2Y + 4.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nº. Camisa:', 101.8, row2Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(fitOneLine(colaborador.numCamisa || '', 23), 120, row2Y + 4.2);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Data Demissão:', 146.8, row2Y + 4.2);
+  doc.setFont('helvetica', 'normal');
+  doc.text(
+    fitOneLine(colaborador.dataDemissao ? formatDateOnly(colaborador.dataDemissao) : '', 27),
+    170.5,
+    row2Y + 4.2
+  );
+
+  // TERMO DE RESPONSABILIDADE
+  const termoHeaderY = row2Y + rowH + 2;
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, termoHeaderY, contentW, 5.4, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(15, 23, 42);
+  doc.text('TERMO DE RESPONSABILIDADE', marginX + contentW / 2, termoHeaderY + 3.8, {
+    align: 'center',
+  });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.7);
+  doc.setTextColor(30, 41, 59);
+  const textMaxW = contentW - 5;
+  const lineStep = 2.85;
+
+  const p1 = doc.splitTextToSize(
+    'Declaro, para os efeitos legais, que recebi os Equipamentos de Proteção Individual relacionados abaixo, e no verso desta ficha e estou ciente das obrigações constantes na NR-6 da Portaria N.º 3.214/78 (complemento do Capítulo V, Título II da lei nº 6514/77 da CLT) do Ministério do Trabalho e em especial o Subitem 6.7.1, que determina:',
+    textMaxW
+  );
+  const subitems = [
+    '1 - Usá-lo apenas para o fim que se destinam;',
+    '2 – Responsabilizar-se pela guarda e preservação;',
+    '3 – Comunicar qualquer alteração que os torne impróprios para o uso;',
+  ];
+  const p2 = doc.splitTextToSize(
+    "Declaro também, que me encontro ciente e coloco minha anuência à disposição do Art. 462 / Parágrafo 10 da CLT, autorizando o desconto proporcional ao custo da reparação do dano que eventualmente vier a provocar nos EPI's, em razão do mau uso, já que atesto tê-los recebido em perfeitas condições de uso; e da disposição legal constante na NR-1 / subitem 1.8.1, de que constitui ato faltoso a recusa injustificada ao uso do EPI ora fornecido pela Empresa, nos locais determinados de acordo com as normas vigentes, incorrendo nas penalidades da lei.",
+    textMaxW
+  );
+  const p3 = doc.splitTextToSize(
+    'Declaro ainda, ter recebido os treinamentos necessários para perfeita/correta utilização dos equipamentos abaixo e no verso recebido.',
+    textMaxW
+  );
+
+  const totalTermoLines = p1.length + subitems.length + p2.length + p3.length;
+  const termoBodyY = termoHeaderY + 5.4;
+  const termoBodyH = totalTermoLines * lineStep + 4.5;
+  doc.rect(marginX, termoBodyY, contentW, termoBodyH, 'D');
+
+  let ty = termoBodyY + 3.6;
+  for (const line of p1) {
+    doc.text(line, marginX + 2.5, ty);
+    ty += lineStep;
+  }
+  for (const line of subitems) {
+    doc.text(line, marginX + 4.5, ty);
+    ty += lineStep;
+  }
+  for (const line of p2) {
+    doc.text(line, marginX + 2.5, ty);
+    ty += lineStep;
+  }
+  for (const line of p3) {
+    doc.text(line, marginX + 2.5, ty);
+    ty += lineStep;
+  }
+
+  // CÓDIGO DE MOTIVOS
+  const motivosY = termoBodyY + termoBodyH + 2;
+  doc.setFillColor(241, 245, 249);
+  doc.rect(marginX, motivosY, contentW, 5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.6);
+  doc.setTextColor(15, 23, 42);
+  doc.text('CÓDIGO DE MOTIVOS', marginX + contentW / 2, motivosY + 3.5, { align: 'center' });
+
+  const motivosBodyY = motivosY + 5;
+  doc.rect(marginX, motivosBodyY, contentW, 9.8, 'D');
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.7);
+  doc.setTextColor(30, 41, 59);
+  doc.text('01. Desgaste Normal', 12, motivosBodyY + 3.9);
+  doc.text('03. Material de Má Qualidade', 54, motivosBodyY + 3.9);
+  doc.text('05. Extravio/Mau Uso', 108, motivosBodyY + 3.9);
+  doc.text('07. Acidente', 158, motivosBodyY + 3.9);
+
+  doc.text('02. Entrega Epi e Epc', 12, motivosBodyY + 8.1);
+  doc.text('04. Final de Estágio/Demissão', 54, motivosBodyY + 8.1);
+  doc.text('06. Mudança de Posto de Trabalho', 108, motivosBodyY + 8.1);
+
+  // PROTOCOLO EPI/EPC Table (minimum 13 ruled rows matching template rows 36-48)
+  const minRows = 13;
+  const totalRows = Math.max(minRows, entries.length);
+  const bodyRows: string[][] = [];
+
+  for (let r = 0; r < totalRows; r++) {
+    const entry = entries[r];
+    if (!entry) {
+      bodyRows.push(['', '', '', '', '', '', '', '', '']);
+      continue;
+    }
+    const valStr = entry.caCompliance.validadeCa
+      ? `${formatDateOnly(entry.caCompliance.validadeCa)}\n${entry.caCompliance.previsaoLabel}`
+      : 'Não inf.\nSem previsão';
+    bodyRows.push([
+      entry.dateDisplay,
+      formatQuantity(entry.quantidade),
+      entry.produtoNome.toUpperCase(),
+      entry.caCompliance.ca || 'Não inf.',
+      entry.motivo || 'ENTREGA',
+      '',
+      valStr,
+      '',
+      entry.motivoDevolucao || '',
+    ]);
+  }
+
+  autoTable(doc, {
+    startY: motivosBodyY + 12,
+    head: [
+      [
+        {
+          content: '',
+          colSpan: 6,
+          styles: {
+            fillColor: [255, 255, 255],
+            lineWidth: 0,
+            cellPadding: 0.4,
+          },
+        },
+        {
+          content: 'PROTOCOLO EPI/EPC',
+          colSpan: 3,
+          styles: {
+            halign: 'center',
+            fillColor: [241, 245, 249],
+            textColor: [15, 23, 42],
+            fontStyle: 'bold',
+            fontSize: 7.2,
+            lineWidth: 0.25,
+            lineColor: [51, 65, 85],
+          },
+        },
+      ],
+      [
+        'DATA',
+        'QTD',
+        itemColumnLabel,
+        'CA',
+        'Motivo',
+        'Assinatura',
+        'Validade',
+        'Assinatura',
+        'Motivo',
+      ],
+    ],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 6.7,
+      cellPadding: 1.6,
+      minCellHeight: 10.0,
+      valign: 'middle',
+      textColor: [15, 23, 42],
+      lineColor: [51, 65, 85],
+      lineWidth: 0.25,
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      fontSize: 7.0,
+      minCellHeight: 5.5,
+      halign: 'center',
+      lineColor: [51, 65, 85],
+      lineWidth: 0.25,
+    },
+    columnStyles: {
+      0: { cellWidth: 17, halign: 'center' },
+      1: { cellWidth: 9, halign: 'center' },
+      2: { cellWidth: 50, halign: 'left' },
+      3: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+      4: { cellWidth: 17, halign: 'center' },
+      5: { cellWidth: 20, halign: 'center' },
+      6: { cellWidth: 25, halign: 'center' },
+      7: { cellWidth: 19, halign: 'center' },
+      8: { cellWidth: 20, halign: 'center' },
+    },
+    didParseCell(data) {
+      if (data.section === 'body' && (data.column.index === 3 || data.column.index === 6)) {
+        const entry = entries[data.row.index];
+        if (!entry) return;
+        const kind = entry.caCompliance.statusKind;
+        if (kind === 'vencido' || kind === 'sem_ca') {
+          data.cell.styles.textColor = [185, 28, 28];
+        } else if (kind === 'vencendo' || kind === 'sem_validade') {
+          data.cell.styles.textColor = [180, 83, 9];
+        } else if (data.column.index === 6) {
+          data.cell.styles.textColor = [4, 120, 87];
+        }
+      }
+    },
+    margin: { left: marginX, right: marginX, bottom: 18 },
+  });
 }
 
 export function generateMovimentacoesPDF({
@@ -87,8 +429,7 @@ export function generateMovimentacoesPDF({
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-
-  drawHeader(doc, 'RELATÓRIO E COMPROVANTE DE MOVIMENTAÇÃO', db.empresa);
+  const nowIso = new Date().toISOString();
 
   const uniqueColabIds = [...new Set(list.map((m) => m.colaboradorId).filter(Boolean))];
   let singleColab = forcedColab;
@@ -96,13 +437,90 @@ export function generateMovimentacoesPDF({
     singleColab = db.colaboradores.find((c) => c.id === uniqueColabIds[0]) ?? null;
   }
 
+  const prodMap = new Map(db.produtos.map((p) => [p.id, p]));
+  const colMap = new Map(db.colaboradores.map((c) => [c.id, c]));
+  const fornMap = new Map(db.fornecedores.map((f) => [f.id, f]));
+
+  type MovBucketKey = 'epi' | 'epc' | 'ferramental' | 'outros';
+  const buckets: Record<MovBucketKey, Movimentacao[]> = {
+    epi: [],
+    epc: [],
+    ferramental: [],
+    outros: [],
+  };
+
+  for (const m of list) {
+    const prod = prodMap.get(m.produtoId);
+    const grp = prod ? classifyMaterialReportGroup(prod) : null;
+    if (grp === 'epi') buckets.epi.push(m);
+    else if (grp === 'epc') buckets.epc.push(m);
+    else if (grp === 'ferramental') buckets.ferramental.push(m);
+    else buckets.outros.push(m);
+  }
+
+  // When generating a single-collaborator receipt containing EPI/EPC items, use the exact SESMET FOR_001 form
+  const caMovs = [...buckets.epi, ...buckets.epc];
+  let for001EndPage = 0;
+  if (singleColab && caMovs.length > 0) {
+    const caEntries: ColaboradorMaterialReportEntry[] = caMovs.map((m) => {
+      const prod = prodMap.get(m.produtoId);
+      return {
+        id: m.id,
+        dateIso: m.data,
+        dateDisplay: formatDateOnly(m.data),
+        sku: prod ? prod.sku : '-',
+        produtoNome: prod ? prod.nome : 'Material Removido',
+        categoria: prod ? prod.categoria || 'Geral' : '-',
+        unidade: prod ? prod.unidade : '',
+        lote: prod?.lote || '-',
+        quantidade: Number(m.quantidade || 0),
+        sourceKind: 'Saída',
+        statusLabel: 'Entregue',
+        obs: m.obs || '-',
+        motivo: m.motivo || (m.tipo === 'Entrada' ? 'DEVOLUÇÃO' : 'ENTREGA'),
+        caCompliance: prod ? getCaComplianceStatus(prod) : getCaComplianceStatus({}),
+      };
+    });
+
+    const hasEpi = buckets.epi.length > 0;
+    const hasEpc = buckets.epc.length > 0;
+    drawSesmetFor001Page(doc, {
+      colaborador: singleColab,
+      entries: caEntries,
+      titleText:
+        hasEpc && !hasEpi
+          ? "CONTROLE DE FORNECIMENTO DE EPC's"
+          : "CONTROLE DE FORNECIMENTO DE EPI's",
+      itemColumnLabel:
+        hasEpi && hasEpc
+          ? 'EPI / EPC FORNECIDO'
+          : hasEpc
+            ? 'EPC FORNECIDO'
+            : 'EPI FORNECIDO',
+      empresa: db.empresa,
+      nowIso,
+    });
+    for001EndPage = doc.getNumberOfPages();
+
+    const remainingCount = buckets.ferramental.length + buckets.outros.length;
+    if (remainingCount === 0) {
+      drawSesmetFor001FooterRange(doc, 1, for001EndPage, db.empresa, nowIso);
+      const suffix = `_${normalizeKey(singleColab.nome)}`;
+      doc.save(`R2T_ALMOX_FSA_Controle_EPI${suffix}_${nowIso.slice(0, 10)}.pdf`);
+      return true;
+    }
+
+    doc.addPage();
+  }
+
+  drawHeader(doc, 'RELATÓRIO E COMPROVANTE DE MOVIMENTAÇÃO', db.empresa);
+
   doc.setTextColor(30, 41, 59);
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
   const boxHeight = singleColab ? 22 : 16;
   doc.roundedRect(14, 32, pageWidth - 28, boxHeight, 2, 2, 'FD');
 
-  const nowIso = new Date().toISOString();
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
   doc.text('Data de Emissão:', 18, 38);
@@ -112,7 +530,11 @@ export function generateMovimentacoesPDF({
   doc.setFont('helvetica', 'bold');
   doc.text('Registros:', 138, 38);
   doc.setFont('helvetica', 'normal');
-  doc.text(String(list.length), 156, 38);
+  doc.text(
+    String(for001EndPage > 0 ? buckets.ferramental.length + buckets.outros.length : list.length),
+    156,
+    38
+  );
 
   if (singleColab) {
     doc.setFont('helvetica', 'bold');
@@ -142,34 +564,25 @@ export function generateMovimentacoesPDF({
     doc.text(filtroText.substring(0, 95), 43, 44);
   }
 
-  const prodMap = new Map(db.produtos.map((p) => [p.id, p]));
-  const colMap = new Map(db.colaboradores.map((c) => [c.id, c]));
-  const fornMap = new Map(db.fornecedores.map((f) => [f.id, f]));
-
-  type MovBucketKey = 'epi' | 'epc' | 'ferramental' | 'outros';
-  const buckets: Record<MovBucketKey, Movimentacao[]> = {
-    epi: [],
-    epc: [],
-    ferramental: [],
-    outros: [],
-  };
-
-  for (const m of list) {
-    const prod = prodMap.get(m.produtoId);
-    const grp = prod ? classifyMaterialReportGroup(prod) : null;
-    if (grp === 'epi') buckets.epi.push(m);
-    else if (grp === 'epc') buckets.epc.push(m);
-    else if (grp === 'ferramental') buckets.ferramental.push(m);
-    else buckets.outros.push(m);
-  }
-
   const sectionSpecs: Array<{
     key: MovBucketKey;
     title: string;
     accent: [number, number, number];
   }> = [
-    { key: 'epi', title: 'CATEGORIA: EPI — EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL (CA E VALIDADE)', accent: [127, 29, 29] },
-    { key: 'epc', title: 'CATEGORIA: EPC — EQUIPAMENTOS DE PROTEÇÃO COLETIVA (CA E VALIDADE)', accent: [153, 27, 27] },
+    ...(for001EndPage === 0
+      ? [
+          {
+            key: 'epi' as const,
+            title: 'CATEGORIA: EPI — EQUIPAMENTOS DE PROTEÇÃO INDIVIDUAL (CA E VALIDADE)',
+            accent: [127, 29, 29] as [number, number, number],
+          },
+          {
+            key: 'epc' as const,
+            title: 'CATEGORIA: EPC — EQUIPAMENTOS DE PROTEÇÃO COLETIVA (CA E VALIDADE)',
+            accent: [153, 27, 27] as [number, number, number],
+          },
+        ]
+      : []),
     { key: 'ferramental', title: 'CATEGORIA: FERRAMENTAL E EQUIPAMENTOS', accent: [30, 64, 175] },
     { key: 'outros', title: 'DEMAIS CATEGORIAS DE MATERIAIS', accent: [51, 65, 85] },
   ];
@@ -182,8 +595,8 @@ export function generateMovimentacoesPDF({
   doc.setFont('helvetica', 'bold');
   doc.setTextColor(51, 65, 85);
   const summaryParts = [
-    buckets.epi.length ? `EPI: ${buckets.epi.length}` : '',
-    buckets.epc.length ? `EPC: ${buckets.epc.length}` : '',
+    for001EndPage === 0 && buckets.epi.length ? `EPI: ${buckets.epi.length}` : '',
+    for001EndPage === 0 && buckets.epc.length ? `EPC: ${buckets.epc.length}` : '',
     buckets.ferramental.length ? `Ferramental: ${buckets.ferramental.length}` : '',
     buckets.outros.length ? `Demais categorias: ${buckets.outros.length}` : '',
   ].filter(Boolean);
@@ -192,23 +605,12 @@ export function generateMovimentacoesPDF({
 
   activeSections.forEach((sec, idx) => {
     const rows = buckets[sec.key];
-    if (idx > 0 && cursorY + 34 > pageHeight - 20) {
+    if (idx > 0 && cursorY + 28 > pageHeight - 20) {
       doc.addPage();
       cursorY = 18;
     }
 
-    // Category Section Banner
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(14, cursorY, pageWidth - 28, 8, 1, 1, 'FD');
-    doc.setFillColor(...sec.accent);
-    doc.rect(14, cursorY, 3, 8, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(15, 23, 42);
-    doc.text(`${sec.title} (${rows.length})`, 19, cursorY + 5.3);
-
-    const startY = cursorY + 10;
+    const startY = cursorY;
 
     if (sec.key === 'epi' || sec.key === 'epc') {
       const caInfos = rows.map((m) => {
@@ -217,15 +619,28 @@ export function generateMovimentacoesPDF({
       });
       autoTable(doc, {
         startY,
-        head: [['Data / Hora', 'Tipo', 'SKU', 'Material / Categoria', 'CA', 'Validade do CA', 'Qtd', 'Colaborador / Obs']],
+        head: [
+          [
+            'Data / Hora',
+            'Tipo',
+            'SKU',
+            'Material / Categoria',
+            'CA',
+            'Validade do CA',
+            'Prev. Venc. CA',
+            'Qtd',
+            'Colaborador / Obs',
+          ],
+        ],
         body: rows.map((m, rIdx) => {
           const prod = prodMap.get(m.produtoId);
           const colab = colMap.get(m.colaboradorId);
           const forn = fornMap.get(m.fornecedorId);
           const caInfo = caInfos[rIdx];
-          const extra = [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
-            .filter(Boolean)
-            .join(' · ') || '-';
+          const extra =
+            [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
+              .filter(Boolean)
+              .join(' · ') || '-';
           return [
             formatDate(m.data),
             m.tipo,
@@ -233,6 +648,7 @@ export function generateMovimentacoesPDF({
             prod ? `${prod.nome}\n[${prod.categoria}]` : 'Material Removido',
             caInfo.ca || 'Não inf.',
             caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : 'Não inf.',
+            caInfo.previsaoLabel,
             `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
             extra,
           ];
@@ -240,8 +656,8 @@ export function generateMovimentacoesPDF({
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.2,
-          cellPadding: 2,
+          fontSize: 7.0,
+          cellPadding: 1.8,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
         },
@@ -249,27 +665,33 @@ export function generateMovimentacoesPDF({
           fillColor: sec.accent,
           textColor: 255,
           fontStyle: 'bold',
-          fontSize: 7.3,
+          fontSize: 7.1,
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
-          0: { cellWidth: 23 },
-          1: { cellWidth: 13, halign: 'center' },
-          2: { cellWidth: 16, fontStyle: 'bold' },
+          0: { cellWidth: 21 },
+          1: { cellWidth: 12, halign: 'center' },
+          2: { cellWidth: 15, fontStyle: 'bold' },
           3: { cellWidth: 'auto' },
-          4: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
-          5: { cellWidth: 27, halign: 'center' },
-          6: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
-          7: { cellWidth: 32 },
+          4: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
+          5: { cellWidth: 21, halign: 'center' },
+          6: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+          7: { cellWidth: 14, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 27 },
         },
         didParseCell(data) {
-          if (data.section === 'body' && (data.column.index === 4 || data.column.index === 5)) {
+          if (
+            data.section === 'body' &&
+            (data.column.index === 4 || data.column.index === 5 || data.column.index === 6)
+          ) {
             const info = caInfos[data.row.index];
             if (!info) return;
             if (info.statusKind === 'vencido' || info.statusKind === 'sem_ca') {
               data.cell.styles.textColor = [185, 28, 28];
             } else if (info.statusKind === 'vencendo' || info.statusKind === 'sem_validade') {
               data.cell.styles.textColor = [180, 83, 9];
+            } else if (data.column.index === 6) {
+              data.cell.styles.textColor = [4, 120, 87];
             }
           }
         },
@@ -290,7 +712,7 @@ export function generateMovimentacoesPDF({
             'SKU',
             'Material',
             'CA',
-            'Validade do CA',
+            'Validade / Prev. Venc. CA',
             'Qtd',
             'Colaborador / Obs',
           ],
@@ -301,6 +723,11 @@ export function generateMovimentacoesPDF({
           const forn = fornMap.get(m.fornecedorId);
           const caInfo = caInfos[rIdx];
           const emptyCaLabel = sec.key === 'outros' ? 'Não inf.' : '-';
+          const valPrevText = caInfo.validadeCa
+            ? `${formatDateOnly(caInfo.validadeCa)}\n${caInfo.previsaoLabel}`
+            : caInfo.ca
+              ? `Não inf.\n${caInfo.previsaoLabel}`
+              : emptyCaLabel;
           const obsTexto =
             [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
               .filter(Boolean)
@@ -312,7 +739,7 @@ export function generateMovimentacoesPDF({
             prod ? prod.sku : '-',
             prod ? prod.nome : 'Material Removido',
             caInfo.ca || emptyCaLabel,
-            caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : emptyCaLabel,
+            valPrevText,
             `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
             obsTexto,
           ];
@@ -320,8 +747,8 @@ export function generateMovimentacoesPDF({
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.1,
-          cellPadding: 1.9,
+          fontSize: 7.0,
+          cellPadding: 1.8,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
         },
@@ -329,19 +756,19 @@ export function generateMovimentacoesPDF({
           fillColor: sec.accent,
           textColor: 255,
           fontStyle: 'bold',
-          fontSize: 7.2,
+          fontSize: 7.1,
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
           0: { cellWidth: 21 },
           1: { cellWidth: 12, halign: 'center' },
-          2: { cellWidth: 20, fontStyle: 'bold' },
+          2: { cellWidth: 19, fontStyle: 'bold' },
           3: { cellWidth: 15 },
           4: { cellWidth: 'auto' },
-          5: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
-          6: { cellWidth: 23, halign: 'center' },
-          7: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
-          8: { cellWidth: 27 },
+          5: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
+          6: { cellWidth: 28, halign: 'center' },
+          7: { cellWidth: 14, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 26 },
         },
         didParseCell(data) {
           if (data.section === 'body' && (data.column.index === 5 || data.column.index === 6)) {
@@ -354,6 +781,8 @@ export function generateMovimentacoesPDF({
               (info.ca && info.statusKind === 'sem_validade')
             ) {
               data.cell.styles.textColor = [180, 83, 9];
+            } else if (info.validadeCa && data.column.index === 6) {
+              data.cell.styles.textColor = [4, 120, 87];
             } else if (!info.ca && !info.validadeCa) {
               data.cell.styles.textColor = [100, 116, 139];
             }
@@ -416,7 +845,10 @@ export function generateMovimentacoesPDF({
   );
   doc.text('Carimbo / Visto R2T ALMOX.FSA', 152.5, sigY + 8.5, { align: 'center' });
 
-  drawPageFooters(doc, nowIso);
+  drawPageFooters(doc, nowIso, for001EndPage + 1);
+  if (for001EndPage > 0) {
+    drawSesmetFor001FooterRange(doc, 1, for001EndPage, db.empresa, nowIso);
+  }
 
   const suffix = singleColab ? `_${normalizeKey(singleColab.nome)}` : '';
   doc.save(`R2T_ALMOX_FSA_Comprovante_Movimentacao${suffix}_${nowIso.slice(0, 10)}.pdf`);
@@ -610,9 +1042,11 @@ export function generateCautelaPDF(emp: Emprestimo, db: WarehouseDB): void {
     ...(prodCa && (prodCa.ca || prodCa.validadeCa || prodGroup === 'epi' || prodGroup === 'epc')
       ? [
           [
-            'CA / Validade do CA',
+            'CA / Validade e Previsão',
             `${prodCa.ca ? `CA ${prodCa.ca}` : 'Não informado'} — Val.: ${
-              prodCa.validadeCa ? formatDateOnly(prodCa.validadeCa) : 'Não informada'
+              prodCa.validadeCa
+                ? `${formatDateOnly(prodCa.validadeCa)} (${prodCa.previsaoLabel})`
+                : 'Não informada'
             }`,
           ] as [string, string],
         ]
@@ -864,11 +1298,35 @@ export function generateMaterialGroupPDF(
   const labelGroup = labelMap[group];
   const isCaGroup = group === 'epi' || group === 'epc';
 
+  if (isCaGroup) {
+    sections.forEach((sec, idx) => {
+      drawSesmetFor001Page(doc, {
+        colaborador: sec.colaborador,
+        entries: sec.entries,
+        titleText:
+          group === 'epc'
+            ? "CONTROLE DE FORNECIMENTO DE EPC's"
+            : "CONTROLE DE FORNECIMENTO DE EPI's",
+        itemColumnLabel: group === 'epc' ? 'EPC FORNECIDO' : 'EPI FORNECIDO',
+        empresa: db.empresa,
+        nowIso,
+        startOnNewPage: idx > 0,
+      });
+    });
+
+    drawSesmetFor001FooterRange(doc, 1, doc.getNumberOfPages(), db.empresa, nowIso);
+    const singleMode =
+      sections.length === 1 && opts?.colaboradorIds?.length === 1;
+    const fileName = singleMode
+      ? `R2T_ALMOX_FSA_Controle_${labelGroup}_${normalizeKey(sections[0].colaborador.nome)}_${nowIso.slice(0, 10)}.pdf`
+      : `R2T_ALMOX_FSA_Controle_${labelGroup}_Por_Colaborador_${nowIso.slice(0, 10)}.pdf`;
+    doc.save(fileName);
+    return true;
+  }
+
   drawHeader(
     doc,
-    isCaGroup
-      ? `RELATÓRIO DE ${labelGroup} POR COLABORADOR — CA E VALIDADES DO CA`
-      : 'RELATÓRIO DE FERRAMENTAL POR COLABORADOR',
+    'RELATÓRIO DE FERRAMENTAL POR COLABORADOR',
     db.empresa
   );
 
@@ -968,7 +1426,7 @@ export function generateMaterialGroupPDF(
             `Descrição do ${labelGroup}`,
             'CA',
             'Validade do CA',
-            'Situação CA',
+            'Prev. Venc. CA',
             'Qtd',
             'Situação / Obs',
           ],
@@ -981,7 +1439,7 @@ export function generateMaterialGroupPDF(
           entry.caCompliance.validadeCa
             ? formatDateOnly(entry.caCompliance.validadeCa)
             : 'Não informada',
-          entry.caCompliance.statusLabel,
+          entry.caCompliance.previsaoLabel,
           `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
           entry.sourceKind === 'Empréstimo'
             ? `${entry.statusLabel}${entry.obs && entry.obs !== '-' ? ` · ${entry.obs}` : ''}`
@@ -990,8 +1448,8 @@ export function generateMaterialGroupPDF(
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.4,
-          cellPadding: 2.2,
+          fontSize: 7.3,
+          cellPadding: 2.1,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
         },
@@ -999,18 +1457,18 @@ export function generateMaterialGroupPDF(
           fillColor: [30, 64, 175],
           textColor: 255,
           fontStyle: 'bold',
-          fontSize: 7.5,
+          fontSize: 7.4,
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
-          0: { cellWidth: 19, halign: 'center' },
-          1: { cellWidth: 17, fontStyle: 'bold' },
+          0: { cellWidth: 18, halign: 'center' },
+          1: { cellWidth: 16, fontStyle: 'bold' },
           2: { cellWidth: 'auto' },
-          3: { cellWidth: 17, halign: 'center', fontStyle: 'bold' },
-          4: { cellWidth: 27, halign: 'center' },
-          5: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
-          6: { cellWidth: 16, halign: 'right' },
-          7: { cellWidth: 26 },
+          3: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+          4: { cellWidth: 23, halign: 'center' },
+          5: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+          6: { cellWidth: 15, halign: 'right' },
+          7: { cellWidth: 25 },
         },
         didParseCell(data) {
           if (
@@ -1052,7 +1510,7 @@ export function generateMaterialGroupPDF(
             entry.caCompliance.ca || entry.caCompliance.validadeCa
               ? ` · CA ${entry.caCompliance.ca || 'Não inf.'}${
                   entry.caCompliance.validadeCa
-                    ? ` (Val. ${formatDateOnly(entry.caCompliance.validadeCa)})`
+                    ? ` (Val. ${formatDateOnly(entry.caCompliance.validadeCa)} · ${entry.caCompliance.previsaoLabel})`
                     : ''
                 }`
               : ''

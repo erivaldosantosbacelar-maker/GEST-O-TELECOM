@@ -387,6 +387,7 @@ export default function App() {
       colaboradorId: string;
       fornecedorId: string;
       obs: string;
+      motivo?: string;
       items: CartItem[];
       timestamp?: string;
     },

@@ -534,12 +534,36 @@ test('EPI, EPC, and Ferramental classification and CA / Validade do CA complianc
   assert.equal(legacyCa.ca, '41234');
   assert.equal(legacyCa.validadeCa, '2026-06-25');
   assert.equal(legacyCa.statusKind, 'vencendo');
+  assert.equal(legacyCa.diasRestantes, 15);
+  assert.equal(legacyCa.previsaoLabel, 'Vence em 15 dias');
+
+  const todayCa = getCaComplianceStatus({ ca: '12345', validadeCa: '2026-06-10' }, now);
+  assert.equal(todayCa.diasRestantes, 0);
+  assert.equal(todayCa.previsaoLabel, 'Vence hoje');
+
+  const oneDayCa = getCaComplianceStatus({ ca: '12346', validadeCa: '2026-06-11' }, now);
+  assert.equal(oneDayCa.diasRestantes, 1);
+  assert.equal(oneDayCa.previsaoLabel, 'Vence em 1 dia');
+
+  const expiredOneDayCa = getCaComplianceStatus({ ca: '99880', validadeCa: '2026-06-09' }, now);
+  assert.equal(expiredOneDayCa.statusKind, 'vencido');
+  assert.equal(expiredOneDayCa.diasRestantes, -1);
+  assert.equal(expiredOneDayCa.previsaoLabel, 'Vencido há 1 dia');
 
   const expiredCa = getCaComplianceStatus({ ca: '99881', validadeCa: '2026-05-01' }, now);
   assert.equal(expiredCa.statusKind, 'vencido');
+  assert.equal(expiredCa.diasRestantes, -40);
+  assert.equal(expiredCa.previsaoLabel, 'Vencido há 40 dias');
 
   const missingCa = getCaComplianceStatus({ lote: 'LT-2026', validadeCa: '' }, now);
   assert.equal(missingCa.statusKind, 'sem_ca');
+  assert.equal(missingCa.diasRestantes, null);
+  assert.equal(missingCa.previsaoLabel, 'Sem previsão');
+
+  const missingValidadeCa = getCaComplianceStatus({ ca: '55112', validadeCa: '' }, now);
+  assert.equal(missingValidadeCa.statusKind, 'sem_validade');
+  assert.equal(missingValidadeCa.diasRestantes, null);
+  assert.equal(missingValidadeCa.previsaoLabel, 'Sem previsão');
 });
 
 test('buildMaterialReportByColaborador groups EPI, EPC (with CA/Validade), and Ferramental strictly per collaborator', () => {
@@ -715,9 +739,63 @@ test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edit
     assert.equal(updatedBoot?.ca, '40512');
     assert.equal(updatedBoot?.validadeCa, '2028-09-15');
 
+    const prodCsv = buildProdutosCSV([updatedBoot!]);
+    assert.ok(prodCsv.includes(';CA;Validade do CA;Previsão Vencimento CA;'));
+    assert.ok(prodCsv.includes('"40512";"15/09/2028";"Vence'));
+
     const movCsv = buildMovimentacoesCSV(res.created, res.db);
-    assert.ok(movCsv.includes(';Categoria;CA;Validade do CA;'));
-    assert.ok(movCsv.includes('"40512";"15/09/2028"'));
+    assert.ok(movCsv.includes(';Categoria;CA;Validade do CA;Previsão Vencimento CA;'));
+    assert.ok(movCsv.includes('"40512";"15/09/2028";"Vence'));
+  }
+});
+
+test('FOR_001 collaborator sizing/demissão fields and movement motivo persist across import, CSV, and reports', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const db = createDefaultDB(now);
+
+  const mappedColabs = mapImportedRows(
+    [
+      {
+        Matricula: '524402',
+        Nome: 'SERGIO SANTOS DE JESUS',
+        Cargo: 'OFICIAL DE REDE',
+        'Nº. Botina': '41',
+        'Nº. Calça': '44',
+        'Nº. Camisa': 'G',
+        'Data Demissão': '15/11/2026',
+      },
+    ],
+    'colaboradores'
+  );
+  const merged = mergeImportedRows(db, 'colaboradores', mappedColabs, true);
+  const sergio = merged.db.colaboradores.find((c) => c.matricula === '524402');
+  assert.ok(sergio);
+  assert.equal(sergio.numBotina, '41');
+  assert.equal(sergio.numCalca, '44');
+  assert.equal(sergio.numCamisa, 'G');
+  assert.equal(sergio.dataDemissao, '2026-11-15');
+
+  const colCsv = buildColaboradoresCSV([sergio]);
+  assert.ok(colCsv.includes('Nº. Botina;Nº. Calça;Nº. Camisa;Data Demissão'));
+  assert.ok(colCsv.includes('"41";"44";"G";"15/11/2026"'));
+
+  const batch = applyBatchMovimentacao(merged.db, {
+    tipo: 'Saída',
+    colaboradorId: sergio.id,
+    fornecedorId: '',
+    obs: 'Entrega inicial',
+    motivo: 'ENTREGA',
+    items: [{ produtoId: 'P001', quantidade: 1 }],
+  });
+  assert.equal(batch.ok, true);
+  if (batch.ok) {
+    assert.equal(batch.created[0].motivo, 'ENTREGA');
+    const epiRep = buildMaterialReportByColaborador(batch.db, 'epi', {
+      colaboradorIds: [sergio.id],
+      nowMs: now,
+    });
+    assert.equal(epiRep.length, 1);
+    assert.equal(epiRep[0].entries[0].motivo, 'ENTREGA');
   }
 });
 

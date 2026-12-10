@@ -29,6 +29,7 @@ import {
   getProdutoCA,
   getProdutoValidadeCA,
   normalizeText,
+  SESMET_MOTIVOS_FOR001,
   toDateTimeLocalInput,
 } from '../utils/warehouseLogic';
 import { ScannerModal } from './ScannerModal';
@@ -47,6 +48,7 @@ interface MovimentacaoModalProps {
       colaboradorId: string;
       fornecedorId: string;
       obs: string;
+      motivo?: string;
       items: CartItem[];
       timestamp?: string;
     },
@@ -81,6 +83,9 @@ export function MovimentacaoModal({
   const [colaboradorId, setColaboradorId] = useState(initialColaboradorId);
   const [fornecedorId, setFornecedorId] = useState('');
   const [obs, setObs] = useState('');
+  const [motivo, setMotivo] = useState(() =>
+    initialTipo === 'Entrada' ? 'DEVOLUÇÃO' : 'ENTREGA'
+  );
 
   const [colabSearch, setColabSearch] = useState('');
   const [fornSearch, setFornSearch] = useState('');
@@ -283,6 +288,7 @@ export function MovimentacaoModal({
         colaboradorId,
         fornecedorId: tipo === 'Entrada' ? fornecedorId : '',
         obs,
+        motivo,
         items: itemsToSave,
         timestamp: fromDateTimeLocalInput(dataLocal),
       },
@@ -306,6 +312,7 @@ export function MovimentacaoModal({
     setLaunchedMovs(null);
     setCart([]);
     setObs('');
+    setMotivo(tipo === 'Entrada' ? 'DEVOLUÇÃO' : 'ENTREGA');
     setSelectedProdId('');
     setProdSearch('');
     setDataLocal(toDateTimeLocalInput());
@@ -619,21 +626,44 @@ export function MovimentacaoModal({
                       className="w-full px-3 py-1.5 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
-                  <div>
-                    <label
-                      htmlFor="mov-obs"
-                      className="block text-xs font-medium text-slate-600 mb-1"
-                    >
-                      Observação / OS / Nota Fiscal
-                    </label>
-                    <input
-                      id="mov-obs"
-                      type="text"
-                      value={obs}
-                      onChange={(e) => setObs(e.target.value)}
-                      placeholder="Ex: OS #402, Kit EPI, NF 8810..."
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label
+                        htmlFor="mov-motivo"
+                        className="block text-xs font-medium text-slate-600 mb-1"
+                      >
+                        Motivo (FOR_001)
+                      </label>
+                      <select
+                        id="mov-motivo"
+                        value={motivo}
+                        onChange={(e) => setMotivo(e.target.value)}
+                        className="w-full px-2.5 py-2 text-xs font-medium border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      >
+                        {SESMET_MOTIVOS_FOR001.map((m) => (
+                          <option key={m.code} value={m.shortLabel}>
+                            {m.label}
+                          </option>
+                        ))}
+                        <option value="DEVOLUÇÃO">Devolução / Estorno</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="mov-obs"
+                        className="block text-xs font-medium text-slate-600 mb-1"
+                      >
+                        Observação / OS / NF
+                      </label>
+                      <input
+                        id="mov-obs"
+                        type="text"
+                        value={obs}
+                        onChange={(e) => setObs(e.target.value)}
+                        placeholder="Ex: OS #402, Kit EPI..."
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

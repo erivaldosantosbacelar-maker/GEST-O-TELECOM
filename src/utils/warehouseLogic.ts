@@ -170,11 +170,20 @@ export function formatQuantity(val: number): string {
 
 export type ExpiryStatus = 'vencido' | 'vencendo' | 'ok' | 'none';
 
+function computeCalendarDaysRemaining(
+  dateStr: string,
+  nowMs: number = Date.now()
+): number | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [ty, tm, td] = todayISODate(nowMs).split('-').map(Number);
+  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86400000);
+}
+
 export function getExpiryStatus(validade?: string, nowMs: number = Date.now()): ExpiryStatus {
-  if (!validade || !/^\d{4}-\d{2}-\d{2}$/.test(validade)) return 'none';
-  const [y, m, d] = validade.split('-').map(Number);
-  const expMs = new Date(y, m - 1, d, 23, 59, 59).getTime();
-  const diffDays = Math.ceil((expMs - nowMs) / 86400000);
+  if (!validade) return 'none';
+  const diffDays = computeCalendarDaysRemaining(validade, nowMs);
+  if (diffDays === null) return 'none';
   if (diffDays < 0) return 'vencido';
   if (diffDays <= 30) return 'vencendo';
   return 'ok';
@@ -238,8 +247,20 @@ export function getProdutoValidadeCA(
 export interface CaComplianceInfo {
   ca: string;
   validadeCa: string;
+  diasRestantes: number | null;
+  previsaoLabel: string;
   statusLabel: string;
   statusKind: 'ok' | 'vencendo' | 'vencido' | 'sem_ca' | 'sem_validade';
+}
+
+function formatPrevisaoVencimentoLabel(diasRestantes: number | null): string {
+  if (diasRestantes === null) return 'Sem previsão';
+  if (diasRestantes < 0) {
+    const abs = Math.abs(diasRestantes);
+    return `Vencido há ${abs} ${abs === 1 ? 'dia' : 'dias'}`;
+  }
+  if (diasRestantes === 0) return 'Vence hoje';
+  return `Vence em ${diasRestantes} ${diasRestantes === 1 ? 'dia' : 'dias'}`;
 }
 
 export function getCaComplianceStatus(
@@ -248,10 +269,15 @@ export function getCaComplianceStatus(
 ): CaComplianceInfo {
   const ca = getProdutoCA(p);
   const validadeCa = getProdutoValidadeCA(p);
+  const diasRestantes = computeCalendarDaysRemaining(validadeCa, nowMs);
+  const previsaoLabel = formatPrevisaoVencimentoLabel(diasRestantes);
+
   if (!ca) {
     return {
       ca: '',
       validadeCa,
+      diasRestantes,
+      previsaoLabel: validadeCa ? previsaoLabel : 'Sem previsão',
       statusLabel: 'Sem CA',
       statusKind: 'sem_ca',
     };
@@ -260,6 +286,8 @@ export function getCaComplianceStatus(
     return {
       ca,
       validadeCa: '',
+      diasRestantes: null,
+      previsaoLabel: 'Sem previsão',
       statusLabel: 'Sem validade',
       statusKind: 'sem_validade',
     };
@@ -269,6 +297,8 @@ export function getCaComplianceStatus(
     return {
       ca,
       validadeCa,
+      diasRestantes,
+      previsaoLabel,
       statusLabel: 'CA Vencido',
       statusKind: 'vencido',
     };
@@ -277,6 +307,8 @@ export function getCaComplianceStatus(
     return {
       ca,
       validadeCa,
+      diasRestantes,
+      previsaoLabel,
       statusLabel: 'Vence em <=30d',
       statusKind: 'vencendo',
     };
@@ -284,10 +316,26 @@ export function getCaComplianceStatus(
   return {
     ca,
     validadeCa,
+    diasRestantes,
+    previsaoLabel,
     statusLabel: 'Válido',
     statusKind: 'ok',
   };
 }
+
+export const SESMET_MOTIVOS_FOR001: ReadonlyArray<{
+  code: string;
+  label: string;
+  shortLabel: string;
+}> = [
+  { code: '01', label: '01. Desgaste Normal', shortLabel: 'DESGASTE' },
+  { code: '02', label: '02. Entrega Epi e Epc', shortLabel: 'ENTREGA' },
+  { code: '03', label: '03. Material de Má Qualidade', shortLabel: 'MÁ QUALIDADE' },
+  { code: '04', label: '04. Final de Estágio/Demissão', shortLabel: 'DEMISSÃO' },
+  { code: '05', label: '05. Extravio/Mau Uso', shortLabel: 'EXTRAVIO/MAU USO' },
+  { code: '06', label: '06. Mudança de Posto de Trabalho', shortLabel: 'MUDANÇA POSTO' },
+  { code: '07', label: '07. Acidente', shortLabel: 'ACIDENTE' },
+];
 
 export interface ColaboradorMaterialReportEntry {
   id: string;
@@ -302,6 +350,8 @@ export interface ColaboradorMaterialReportEntry {
   sourceKind: 'Saída' | 'Empréstimo';
   statusLabel: string;
   obs: string;
+  motivo?: string;
+  motivoDevolucao?: string;
   caCompliance: CaComplianceInfo;
 }
 
@@ -369,6 +419,7 @@ export function buildMaterialReportByColaborador(
       sourceKind: 'Saída',
       statusLabel: 'Entregue',
       obs: m.obs || '-',
+      motivo: m.motivo || 'ENTREGA',
       caCompliance: getCaComplianceStatus(prod, nowMs),
     });
   }
@@ -398,6 +449,13 @@ export function buildMaterialReportByColaborador(
         sourceKind: 'Empréstimo',
         statusLabel,
         obs: [emp.obs, emp.condicaoDevolucao].filter(Boolean).join(' · ') || '-',
+        motivo: 'ENTREGA',
+        motivoDevolucao:
+          emp.status === 'Devolvido'
+            ? emp.condicaoDevolucao && emp.condicaoDevolucao.trim().length <= 16
+              ? emp.condicaoDevolucao.trim().toUpperCase()
+              : 'DEVOLUÇÃO'
+            : '',
         caCompliance: getCaComplianceStatus(prod, nowMs),
       });
     }
@@ -486,6 +544,7 @@ export function buildColaboradorLoadBreakdown(
       sourceKind: 'Saída',
       statusLabel: 'Entregue',
       obs: m.obs || '-',
+      motivo: m.motivo || 'ENTREGA',
       caCompliance: getCaComplianceStatus(prod, nowMs),
     });
   }
@@ -516,6 +575,13 @@ export function buildColaboradorLoadBreakdown(
         sourceKind: 'Empréstimo',
         statusLabel,
         obs: [emp.obs, emp.condicaoDevolucao].filter(Boolean).join(' · ') || '-',
+        motivo: 'ENTREGA',
+        motivoDevolucao:
+          emp.status === 'Devolvido'
+            ? emp.condicaoDevolucao && emp.condicaoDevolucao.trim().length <= 16
+              ? emp.condicaoDevolucao.trim().toUpperCase()
+              : 'DEVOLUÇÃO'
+            : '',
         caCompliance: getCaComplianceStatus(prod, nowMs),
       });
     }
@@ -940,6 +1006,7 @@ export interface BatchMovimentacaoInput {
   colaboradorId: string;
   fornecedorId: string;
   obs: string;
+  motivo?: string;
   items: CartItem[];
   timestamp?: string;
 }
@@ -962,7 +1029,7 @@ export function applyBatchMovimentacao(
   const aggregated = new Map<string, number>();
   const itemMeta = new Map<
     string,
-    { ca?: string; validadeCa?: string; categoria?: string }
+    { ca?: string; validadeCa?: string; categoria?: string; motivo?: string }
   >();
   for (const item of input.items) {
     const qtd = Number(item.quantidade);
@@ -973,7 +1040,8 @@ export function applyBatchMovimentacao(
     if (
       item.ca !== undefined ||
       item.validadeCa !== undefined ||
-      item.categoria !== undefined
+      item.categoria !== undefined ||
+      item.motivo !== undefined
     ) {
       const prevMeta = itemMeta.get(item.produtoId) ?? {};
       itemMeta.set(item.produtoId, {
@@ -984,6 +1052,10 @@ export function applyBatchMovimentacao(
           item.categoria !== undefined && item.categoria.trim()
             ? item.categoria.trim()
             : prevMeta.categoria,
+        motivo:
+          item.motivo !== undefined && item.motivo.trim()
+            ? item.motivo.trim()
+            : prevMeta.motivo,
       });
     }
   }
@@ -1022,16 +1094,21 @@ export function applyBatchMovimentacao(
     };
   });
 
-  const created: Movimentacao[] = Array.from(aggregated.entries()).map(([produtoId, quantidade]) => ({
-    id: genId('M'),
-    data: now,
-    tipo: input.tipo,
-    produtoId,
-    quantidade,
-    colaboradorId: input.colaboradorId,
-    fornecedorId: input.tipo === 'Entrada' ? input.fornecedorId : '',
-    obs: input.obs.trim(),
-  }));
+  const batchMotivo = input.motivo?.trim();
+  const created: Movimentacao[] = Array.from(aggregated.entries()).map(([produtoId, quantidade]) => {
+    const metaMotivo = itemMeta.get(produtoId)?.motivo || batchMotivo;
+    return {
+      id: genId('M'),
+      data: now,
+      tipo: input.tipo,
+      produtoId,
+      quantidade,
+      colaboradorId: input.colaboradorId,
+      fornecedorId: input.tipo === 'Entrada' ? input.fornecedorId : '',
+      obs: input.obs.trim(),
+      ...(metaMotivo ? { motivo: metaMotivo } : {}),
+    };
+  });
 
   const colab = db.colaboradores.find((c) => c.id === input.colaboradorId);
   const auditLog = appendAudit(
@@ -1585,6 +1662,26 @@ export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
       ],
     },
     {
+      field: 'numBotina',
+      label: 'Nº. Botina',
+      aliases: ['numbotina', 'nrbotina', 'nbotina', 'nobotina', 'botina', 'calcado', 'numerobotina'],
+    },
+    {
+      field: 'numCalca',
+      label: 'Nº. Calça',
+      aliases: ['numcalca', 'nrcalca', 'ncalca', 'nocalca', 'calca', 'numerocalca'],
+    },
+    {
+      field: 'numCamisa',
+      label: 'Nº. Camisa',
+      aliases: ['numcamisa', 'nrcamisa', 'ncamisa', 'nocamisa', 'camisa', 'numerocamisa'],
+    },
+    {
+      field: 'dataDemissao',
+      label: 'Data Demissão',
+      aliases: ['datademissao', 'demissao', 'dtdemissao', 'datadesligamento'],
+    },
+    {
       field: 'id',
       label: 'ID interno (opcional)',
       aliases: ['id', 'idcolaborador', 'idfuncionario', 'uuid'],
@@ -1818,6 +1915,10 @@ export function mapImportedRows(
       const rawId = getField('id');
       const rawCad = getField('dataCadastro');
       const rawStatus = getField('status', 'Ativo');
+      const rawBotina = getField('numBotina');
+      const rawCalca = getField('numCalca');
+      const rawCamisa = getField('numCamisa');
+      const rawDemissao = getField('dataDemissao');
       const item: NewColaboradorRow = {
         ...(rawId ? { id: rawId } : {}),
         matricula: getField('matricula'),
@@ -1827,6 +1928,10 @@ export function mapImportedRows(
         contato: getField('contato'),
         status: mapImportedStatus(rawStatus),
         dataCadastro: parseFlexibleDateToISO(rawCad),
+        ...(rawBotina ? { numBotina: rawBotina } : {}),
+        ...(rawCalca ? { numCalca: rawCalca } : {}),
+        ...(rawCamisa ? { numCamisa: rawCamisa } : {}),
+        ...(rawDemissao ? { dataDemissao: parseFlexibleDateToISO(rawDemissao) } : {}),
       };
       mapped.push(item);
     } else if (target === 'fornecedores') {
@@ -1986,9 +2091,10 @@ function csvCell(val: unknown): string {
 
 export function buildProdutosCSV(produtos: Produto[]): string {
   const header =
-    'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Data de Cadastro';
-  const lines = produtos.map((p) =>
-    [
+    'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Previsão Vencimento CA;Data de Cadastro';
+  const lines = produtos.map((p) => {
+    const caInfo = getCaComplianceStatus(p);
+    return [
       csvCell(p.sku),
       csvCell(p.codigoBarras || ''),
       csvCell(p.nome),
@@ -2002,9 +2108,10 @@ export function buildProdutosCSV(produtos: Produto[]): string {
       csvCell(formatDateOnly(p.validade)),
       csvCell(p.ca || ''),
       csvCell(formatDateOnly(p.validadeCa)),
+      csvCell(caInfo.validadeCa ? caInfo.previsaoLabel : ''),
       csvCell(formatDateOnly(p.dataCadastro)),
-    ].join(';')
-  );
+    ].join(';');
+  });
   return '\uFEFF' + [header, ...lines].join('\n');
 }
 
@@ -2013,7 +2120,7 @@ export function buildMovimentacoesCSV(
   db: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'fornecedores'>
 ): string {
   const header =
-    'Data;Tipo;SKU;Material;Categoria;CA;Validade do CA;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
+    'Data;Tipo;SKU;Material;Categoria;CA;Validade do CA;Previsão Vencimento CA;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
   const lines = movs.map((m) => {
     const prod = db.produtos.find((p) => p.id === m.produtoId);
     const col = db.colaboradores.find((c) => c.id === m.colaboradorId);
@@ -2027,6 +2134,7 @@ export function buildMovimentacoesCSV(
       csvCell(prod ? prod.categoria : '-'),
       csvCell(caInfo?.ca || ''),
       csvCell(caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
+      csvCell(caInfo?.validadeCa ? caInfo.previsaoLabel : ''),
       String(m.quantidade).replace('.', ','),
       csvCell(prod ? prod.unidade : ''),
       csvCell(col ? col.nome : '-'),
@@ -2039,7 +2147,8 @@ export function buildMovimentacoesCSV(
 }
 
 export function buildColaboradoresCSV(colaboradores: Colaborador[]): string {
-  const header = 'Matrícula;Nome Completo;Setor;Cargo;Contato;Data de Cadastro;Status';
+  const header =
+    'Matrícula;Nome Completo;Setor;Cargo;Contato;Data de Cadastro;Status;Nº. Botina;Nº. Calça;Nº. Camisa;Data Demissão';
   const lines = colaboradores.map((c) =>
     [
       csvCell(c.matricula),
@@ -2049,6 +2158,10 @@ export function buildColaboradoresCSV(colaboradores: Colaborador[]): string {
       csvCell(c.contato || '-'),
       csvCell(formatDateOnly(c.dataCadastro)),
       csvCell(c.status),
+      csvCell(c.numBotina || ''),
+      csvCell(c.numCalca || ''),
+      csvCell(c.numCamisa || ''),
+      csvCell(c.dataDemissao ? formatDateOnly(c.dataDemissao) : ''),
     ].join(';')
   );
   return '\uFEFF' + [header, ...lines].join('\n');
