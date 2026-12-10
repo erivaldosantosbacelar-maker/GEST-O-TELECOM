@@ -666,4 +666,60 @@ test('buildColaboradorLoadBreakdown distinguishes EPI, EPC, Ferramental, and Dem
   }
 });
 
+test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edits and buildMovimentacoesCSV exports CA fields', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const baseDb = createDefaultDB(now);
+  const dbWithBoot = {
+    ...baseDb,
+    produtos: [
+      ...baseDb.produtos,
+      {
+        id: 'P099',
+        sku: 'BOT038',
+        codigoBarras: '7891000009991',
+        nome: 'BOTA DE COURO C/ ELASTICO 38',
+        categoria: 'Geral',
+        unidade: 'PR',
+        estoque: 4,
+        minimo: 1,
+        preco: 120,
+        local: 'B1-P02',
+        lote: '',
+        validade: '',
+        ca: '',
+        validadeCa: '',
+        dataCadastro: '2026-01-10',
+      },
+    ],
+  };
+
+  const res = applyBatchMovimentacao(dbWithBoot, {
+    tipo: 'Saída',
+    colaboradorId: 'C001',
+    fornecedorId: '',
+    obs: 'Entrega bota com CA',
+    items: [
+      {
+        produtoId: 'P099',
+        quantidade: 1,
+        categoria: 'Geral',
+        ca: '40512',
+        validadeCa: '2028-09-15',
+      },
+    ],
+  });
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    const updatedBoot = res.db.produtos.find((p) => p.id === 'P099');
+    assert.equal(updatedBoot?.estoque, 3);
+    assert.equal(updatedBoot?.ca, '40512');
+    assert.equal(updatedBoot?.validadeCa, '2028-09-15');
+
+    const movCsv = buildMovimentacoesCSV(res.created, res.db);
+    assert.ok(movCsv.includes(';Categoria;CA;Validade do CA;'));
+    assert.ok(movCsv.includes('"40512";"15/09/2028"'));
+  }
+});
+
+
 

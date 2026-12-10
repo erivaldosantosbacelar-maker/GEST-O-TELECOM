@@ -24,10 +24,10 @@ import type {
 import {
   buildColaboradorLoadBreakdown,
   classifyMaterialReportGroup,
-  formatDateOnly,
   formatQuantity,
   fromDateTimeLocalInput,
-  getCaComplianceStatus,
+  getProdutoCA,
+  getProdutoValidadeCA,
   normalizeText,
   toDateTimeLocalInput,
 } from '../utils/warehouseLogic';
@@ -163,8 +163,26 @@ export function MovimentacaoModal({
             : item
         );
       }
-      return [...prev, { produtoId: prodId, quantidade: qtd }];
+      return [
+        ...prev,
+        {
+          produtoId: prodId,
+          quantidade: qtd,
+          categoria: prod.categoria,
+          ca: getProdutoCA(prod),
+          validadeCa: getProdutoValidadeCA(prod),
+        },
+      ];
     });
+  };
+
+  const handleUpdateCartItem = (
+    produtoId: string,
+    patch: Partial<Pick<CartItem, 'ca' | 'validadeCa' | 'categoria'>>
+  ) => {
+    setCart((prev) =>
+      prev.map((item) => (item.produtoId === produtoId ? { ...item, ...patch } : item))
+    );
   };
 
   const handleAddItem = () => {
@@ -212,7 +230,10 @@ export function MovimentacaoModal({
     for (const item of cart) {
       const prod = prodMap.get(item.produtoId);
       if (!prod) continue;
-      const grp = classifyMaterialReportGroup(prod);
+      const grp = classifyMaterialReportGroup({
+        ...prod,
+        categoria: item.categoria ?? prod.categoria,
+      });
       if (grp === 'epi') counts.epi++;
       else if (grp === 'epc') counts.epc++;
       else if (grp === 'ferramental') counts.ferramental++;
@@ -479,7 +500,7 @@ export function MovimentacaoModal({
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-1">
-                        PDF completo separando EPI (c/ CA), EPC (c/ CA), Ferramental e demais categorias.
+                        PDF completo com CA e Validade do CA em todas as categorias (EPI, EPC, Ferramental e demais).
                       </p>
                     </button>
                   </div>
@@ -740,14 +761,14 @@ export function MovimentacaoModal({
                 </div>
 
                 {/* Cart list */}
-                <div className="border border-slate-200 rounded-lg overflow-hidden max-h-48 overflow-y-auto">
+                <div className="border border-slate-200 rounded-lg overflow-x-auto max-h-60 overflow-y-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
                       <tr>
-                        <th className="px-3.5 py-2.5">Material</th>
+                        <th className="px-3.5 py-2.5">Material / CA e Validade do CA</th>
                         <th className="px-3 py-2.5">Categoria</th>
-                        <th className="px-3.5 py-2.5 text-right">Qtd</th>
-                        <th className="px-3.5 py-2.5 text-right">Saldo após</th>
+                        <th className="px-3 py-2.5 text-right">Qtd</th>
+                        <th className="px-3 py-2.5 text-right">Saldo após</th>
                         <th className="px-3.5 py-2.5 text-right">Remover</th>
                       </tr>
                     </thead>
@@ -763,47 +784,82 @@ export function MovimentacaoModal({
                         cart.map((item) => {
                           const prod = prodMap.get(item.produtoId);
                           if (!prod) return null;
-                          const grp = classifyMaterialReportGroup(prod);
-                          const showCa = grp === 'epi' || grp === 'epc';
-                          const caInfo = showCa ? getCaComplianceStatus(prod) : null;
+                          const effectiveCat = item.categoria ?? prod.categoria;
+                          const grp = classifyMaterialReportGroup({
+                            ...prod,
+                            categoria: effectiveCat,
+                          });
+                          const categoryOptions = db.categorias.includes(effectiveCat)
+                            ? db.categorias
+                            : [...db.categorias, effectiveCat];
                           const saldoPos =
                             tipo === 'Entrada'
                               ? Number(prod.estoque) + item.quantidade
                               : Number(prod.estoque) - item.quantidade;
                           return (
-                            <tr key={item.produtoId} className="hover:bg-slate-50/70">
+                            <tr key={item.produtoId} className="hover:bg-slate-50/70 align-top">
                               <td className="px-3.5 py-2.5 font-medium text-slate-800">
-                                <span className="font-mono text-slate-400 mr-1.5">
-                                  {prod.sku}
-                                </span>
-                                {prod.nome}
-                                {caInfo && (
-                                  <span className="block text-[11px] font-mono text-slate-500 mt-0.5">
-                                    {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'} ·{' '}
-                                    {caInfo.validadeCa
-                                      ? `Val. CA ${formatDateOnly(caInfo.validadeCa)}`
-                                      : 'Sem validade CA'}
+                                <div>
+                                  <span className="font-mono text-slate-400 mr-1.5">
+                                    {prod.sku}
                                   </span>
-                                )}
+                                  {prod.nome}
+                                </div>
+                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                  <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
+                                    <span className="font-semibold text-slate-600">CA:</span>
+                                    <input
+                                      type="text"
+                                      aria-label={`CA de ${prod.nome}`}
+                                      value={item.ca ?? ''}
+                                      onChange={(e) =>
+                                        handleUpdateCartItem(item.produtoId, {
+                                          ca: e.target.value,
+                                        })
+                                      }
+                                      placeholder="Nº CA"
+                                      className="w-24 px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                    />
+                                  </label>
+                                  <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
+                                    <span className="font-semibold text-slate-600">Val. CA:</span>
+                                    <input
+                                      type="date"
+                                      aria-label={`Validade do CA de ${prod.nome}`}
+                                      value={item.validadeCa ?? ''}
+                                      onChange={(e) =>
+                                        handleUpdateCartItem(item.produtoId, {
+                                          validadeCa: e.target.value,
+                                        })
+                                      }
+                                      className="px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                    />
+                                  </label>
+                                </div>
                               </td>
                               <td className="px-3 py-2.5 whitespace-nowrap">
-                                <span
-                                  className={`text-xs font-semibold ${
+                                <select
+                                  aria-label={`Categoria de ${prod.nome}`}
+                                  value={effectiveCat}
+                                  onChange={(e) =>
+                                    handleUpdateCartItem(item.produtoId, {
+                                      categoria: e.target.value,
+                                    })
+                                  }
+                                  className={`px-2 py-1 text-xs font-semibold border border-slate-200 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 ${
                                     grp === 'epi' || grp === 'epc'
                                       ? 'text-rose-700'
                                       : grp === 'ferramental'
                                         ? 'text-blue-700'
-                                        : 'text-slate-600'
+                                        : 'text-slate-700'
                                   }`}
                                 >
-                                  {grp === 'epi'
-                                    ? `EPI (${prod.categoria})`
-                                    : grp === 'epc'
-                                      ? `EPC (${prod.categoria})`
-                                      : grp === 'ferramental'
-                                        ? `Ferramental (${prod.categoria})`
-                                        : prod.categoria}
-                                </span>
+                                  {categoryOptions.map((catOpt) => (
+                                    <option key={catOpt} value={catOpt}>
+                                      {catOpt}
+                                    </option>
+                                  ))}
+                                </select>
                               </td>
                               <td
                                 className={`px-3.5 py-2.5 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${

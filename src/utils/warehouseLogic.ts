@@ -960,12 +960,32 @@ export function applyBatchMovimentacao(
   }
 
   const aggregated = new Map<string, number>();
+  const itemMeta = new Map<
+    string,
+    { ca?: string; validadeCa?: string; categoria?: string }
+  >();
   for (const item of input.items) {
     const qtd = Number(item.quantidade);
     if (!Number.isFinite(qtd) || qtd <= 0) {
       return { ok: false, error: 'Informe uma quantidade maior que zero para todos os itens.' };
     }
     aggregated.set(item.produtoId, (aggregated.get(item.produtoId) ?? 0) + qtd);
+    if (
+      item.ca !== undefined ||
+      item.validadeCa !== undefined ||
+      item.categoria !== undefined
+    ) {
+      const prevMeta = itemMeta.get(item.produtoId) ?? {};
+      itemMeta.set(item.produtoId, {
+        ca: item.ca !== undefined ? item.ca.trim() : prevMeta.ca,
+        validadeCa:
+          item.validadeCa !== undefined ? item.validadeCa.trim() : prevMeta.validadeCa,
+        categoria:
+          item.categoria !== undefined && item.categoria.trim()
+            ? item.categoria.trim()
+            : prevMeta.categoria,
+      });
+    }
   }
 
   for (const [produtoId, totalQtd] of aggregated.entries()) {
@@ -982,12 +1002,24 @@ export function applyBatchMovimentacao(
   }
 
   const now = input.timestamp ?? new Date().toISOString();
+  const nextCategorias = [...db.categorias];
   const nextProdutos = db.produtos.map((p) => {
     const delta = aggregated.get(p.id);
     if (delta === undefined) return p;
     const novoEstoque =
       input.tipo === 'Entrada' ? Number(p.estoque) + delta : Number(p.estoque) - delta;
-    return { ...p, estoque: Math.round(novoEstoque * 1000) / 1000 };
+    const meta = itemMeta.get(p.id);
+    const nextCat = meta?.categoria || p.categoria;
+    if (nextCat && !nextCategorias.includes(nextCat)) {
+      nextCategorias.push(nextCat);
+    }
+    return {
+      ...p,
+      estoque: Math.round(novoEstoque * 1000) / 1000,
+      ...(meta?.categoria ? { categoria: nextCat } : {}),
+      ...(meta?.ca !== undefined ? { ca: meta.ca } : {}),
+      ...(meta?.validadeCa !== undefined ? { validadeCa: meta.validadeCa } : {}),
+    };
   });
 
   const created: Movimentacao[] = Array.from(aggregated.entries()).map(([produtoId, quantidade]) => ({
@@ -1014,6 +1046,7 @@ export function applyBatchMovimentacao(
     created,
     db: {
       ...db,
+      categorias: nextCategorias,
       produtos: nextProdutos,
       movimentacoes: [...db.movimentacoes, ...created],
       auditLog,
@@ -1979,16 +2012,21 @@ export function buildMovimentacoesCSV(
   movs: Movimentacao[],
   db: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'fornecedores'>
 ): string {
-  const header = 'Data;Tipo;SKU;Material;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
+  const header =
+    'Data;Tipo;SKU;Material;Categoria;CA;Validade do CA;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
   const lines = movs.map((m) => {
     const prod = db.produtos.find((p) => p.id === m.produtoId);
     const col = db.colaboradores.find((c) => c.id === m.colaboradorId);
     const forn = db.fornecedores.find((f) => f.id === m.fornecedorId);
+    const caInfo = prod ? getCaComplianceStatus(prod) : null;
     return [
       csvCell(formatDate(m.data)),
       csvCell(m.tipo),
       csvCell(prod ? prod.sku : '-'),
       csvCell(prod ? prod.nome : 'Material Removido'),
+      csvCell(prod ? prod.categoria : '-'),
+      csvCell(caInfo?.ca || ''),
+      csvCell(caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
       String(m.quantidade).replace('.', ','),
       csvCell(prod ? prod.unidade : ''),
       csvCell(col ? col.nome : '-'),

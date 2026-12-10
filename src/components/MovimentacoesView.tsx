@@ -18,9 +18,12 @@ import type {
   WarehouseDB,
 } from '../types/warehouse';
 import {
+  classifyMaterialReportGroup,
   filterMovimentacoes,
   formatDate,
+  formatDateOnly,
   formatQuantity,
+  getCaComplianceStatus,
 } from '../utils/warehouseLogic';
 
 interface MovimentacoesViewProps {
@@ -295,11 +298,24 @@ export function MovimentacoesView({
                       <span className="font-medium text-slate-900 block leading-snug">
                         {prod ? prod.nome : 'Material removido'}
                       </span>
-                      {prod && (
-                        <span className="text-xs font-mono text-slate-400">
-                          {prod.sku}
-                        </span>
-                      )}
+                      {prod && (() => {
+                        const grp = classifyMaterialReportGroup(prod);
+                        const caInfo = getCaComplianceStatus(prod);
+                        const showCa = grp === 'epi' || grp === 'epc' || Boolean(caInfo.ca || caInfo.validadeCa);
+                        return (
+                          <span className="text-xs font-mono text-slate-400 block mt-0.5">
+                            {prod.sku} · {prod.categoria}
+                            {showCa && (
+                              <>
+                                {' · '}
+                                {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'}
+                                {' · '}
+                                {caInfo.validadeCa ? `Val. CA ${formatDateOnly(caInfo.validadeCa)}` : 'Sem val. CA'}
+                              </>
+                            )}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td
                       className={`px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${

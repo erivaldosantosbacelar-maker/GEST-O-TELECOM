@@ -276,30 +276,52 @@ export function generateMovimentacoesPDF({
         margin: { left: 14, right: 14, bottom: 20 },
       });
     } else {
+      const caInfos = rows.map((m) => {
+        const prod = prodMap.get(m.produtoId);
+        return prod ? getCaComplianceStatus(prod) : getCaComplianceStatus({});
+      });
       autoTable(doc, {
         startY,
-        head: [['Data / Hora', 'Tipo', 'Categoria', 'SKU', 'Material', 'Qtd', 'Colaborador', 'Fornecedor / Obs']],
-        body: rows.map((m) => {
+        head: [
+          [
+            'Data / Hora',
+            'Tipo',
+            'Categoria',
+            'SKU',
+            'Material',
+            'CA',
+            'Validade do CA',
+            'Qtd',
+            'Colaborador / Obs',
+          ],
+        ],
+        body: rows.map((m, rIdx) => {
           const prod = prodMap.get(m.produtoId);
           const colab = colMap.get(m.colaboradorId);
           const forn = fornMap.get(m.fornecedorId);
-          const obsTexto = [forn ? forn.nome : '', m.obs || ''].filter(Boolean).join(' - ') || '-';
+          const caInfo = caInfos[rIdx];
+          const emptyCaLabel = sec.key === 'outros' ? 'Não inf.' : '-';
+          const obsTexto =
+            [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
+              .filter(Boolean)
+              .join(' · ') || '-';
           return [
             formatDate(m.data),
             m.tipo,
             prod ? prod.categoria : '-',
             prod ? prod.sku : '-',
             prod ? prod.nome : 'Material Removido',
+            caInfo.ca || emptyCaLabel,
+            caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : emptyCaLabel,
             `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
-            colab ? `${colab.nome}\n(${colab.setor})` : '-',
             obsTexto,
           ];
         }),
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.3,
-          cellPadding: 2.2,
+          fontSize: 7.1,
+          cellPadding: 1.9,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
         },
@@ -307,18 +329,35 @@ export function generateMovimentacoesPDF({
           fillColor: sec.accent,
           textColor: 255,
           fontStyle: 'bold',
-          fontSize: 7.5,
+          fontSize: 7.2,
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
-          0: { cellWidth: 23 },
-          1: { cellWidth: 13, halign: 'center' },
-          2: { cellWidth: 22, fontStyle: 'bold' },
-          3: { cellWidth: 16 },
+          0: { cellWidth: 21 },
+          1: { cellWidth: 12, halign: 'center' },
+          2: { cellWidth: 20, fontStyle: 'bold' },
+          3: { cellWidth: 15 },
           4: { cellWidth: 'auto' },
-          5: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
-          6: { cellWidth: 28 },
-          7: { cellWidth: 28 },
+          5: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+          6: { cellWidth: 23, halign: 'center' },
+          7: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
+          8: { cellWidth: 27 },
+        },
+        didParseCell(data) {
+          if (data.section === 'body' && (data.column.index === 5 || data.column.index === 6)) {
+            const info = caInfos[data.row.index];
+            if (!info) return;
+            if (info.statusKind === 'vencido') {
+              data.cell.styles.textColor = [185, 28, 28];
+            } else if (
+              info.statusKind === 'vencendo' ||
+              (info.ca && info.statusKind === 'sem_validade')
+            ) {
+              data.cell.styles.textColor = [180, 83, 9];
+            } else if (!info.ca && !info.validadeCa) {
+              data.cell.styles.textColor = [100, 116, 139];
+            }
+          }
         },
         margin: { left: 14, right: 14, bottom: 20 },
       });
@@ -560,22 +599,36 @@ export function generateCautelaPDF(emp: Emprestimo, db: WarehouseDB): void {
 
   drawHeader(doc, 'TERMO DE CAUTELA E EMPRÉSTIMO DE MATERIAL', db.empresa);
 
+  const prodCa = prod ? getCaComplianceStatus(prod) : null;
+  const prodGroup = prod ? classifyMaterialReportGroup(prod) : null;
+  const cautelaBody: Array<[string, string]> = [
+    ['Código da Cautela', emp.id],
+    ['Status', emp.status],
+    ['Colaborador', colab ? `${colab.nome} (Mat. ${colab.matricula})` : '-'],
+    ['Setor / Cargo', colab ? `${colab.setor} — ${colab.cargo}` : '-'],
+    ['Material / Equipamento', prod ? `[${prod.sku}] ${prod.nome}` : 'Material removido'],
+    ...(prodCa && (prodCa.ca || prodCa.validadeCa || prodGroup === 'epi' || prodGroup === 'epc')
+      ? [
+          [
+            'CA / Validade do CA',
+            `${prodCa.ca ? `CA ${prodCa.ca}` : 'Não informado'} — Val.: ${
+              prodCa.validadeCa ? formatDateOnly(prodCa.validadeCa) : 'Não informada'
+            }`,
+          ] as [string, string],
+        ]
+      : []),
+    ['Quantidade', `${formatQuantity(emp.quantidade)} ${prod?.unidade ?? ''}`.trim()],
+    ['Data de Retirada', formatDateOnly(emp.dataRetirada)],
+    ['Previsão de Devolução', formatDateOnly(emp.dataPrevisao)],
+    ['Data de Devolução', emp.dataDevolucao ? formatDateOnly(emp.dataDevolucao) : 'Pendente'],
+    ['Observação', emp.obs || '-'],
+    ['Condição na Devolução', emp.condicaoDevolucao || '-'],
+  ];
+
   autoTable(doc, {
     startY: 36,
     head: [['Campo', 'Informação']],
-    body: [
-      ['Código da Cautela', emp.id],
-      ['Status', emp.status],
-      ['Colaborador', colab ? `${colab.nome} (Mat. ${colab.matricula})` : '-'],
-      ['Setor / Cargo', colab ? `${colab.setor} — ${colab.cargo}` : '-'],
-      ['Material / Equipamento', prod ? `[${prod.sku}] ${prod.nome}` : 'Material removido'],
-      ['Quantidade', `${formatQuantity(emp.quantidade)} ${prod?.unidade ?? ''}`.trim()],
-      ['Data de Retirada', formatDateOnly(emp.dataRetirada)],
-      ['Previsão de Devolução', formatDateOnly(emp.dataPrevisao)],
-      ['Data de Devolução', emp.dataDevolucao ? formatDateOnly(emp.dataDevolucao) : 'Pendente'],
-      ['Observação', emp.obs || '-'],
-      ['Condição na Devolução', emp.condicaoDevolucao || '-'],
-    ],
+    body: cautelaBody,
     theme: 'grid',
     styles: { font: 'helvetica', fontSize: 9, cellPadding: 3.5, textColor: [30, 41, 59] },
     headStyles: { fillColor: [30, 64, 175], textColor: 255, fontStyle: 'bold' },
@@ -995,7 +1048,15 @@ export function generateMaterialGroupPDF(
         body: sec.entries.map((entry) => [
           entry.dateDisplay,
           entry.sku,
-          `${entry.produtoNome}\n[${entry.categoria}]`,
+          `${entry.produtoNome}\n[${entry.categoria}]${
+            entry.caCompliance.ca || entry.caCompliance.validadeCa
+              ? ` · CA ${entry.caCompliance.ca || 'Não inf.'}${
+                  entry.caCompliance.validadeCa
+                    ? ` (Val. ${formatDateOnly(entry.caCompliance.validadeCa)})`
+                    : ''
+                }`
+              : ''
+          }`,
           entry.lote,
           `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
           entry.statusLabel,

@@ -162,6 +162,9 @@ export interface AllFilters {
 export interface CartItem {
   produtoId: string;
   quantidade: number;
+  ca?: string;
+  validadeCa?: string;
+  categoria?: string;
 }
 
 export interface ToastMessage {
