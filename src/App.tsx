@@ -639,24 +639,34 @@ export default function App() {
     notify('Relatório de cadastro de colaboradores (PDF) gerado.');
   };
 
-  const handleGenerateMaterialGroupPDF = (group: MaterialReportGroup) => {
+  const handleGenerateMaterialGroupPDF = (
+    group: MaterialReportGroup,
+    colaboradorIds?: string[]
+  ) => {
     const labelMap: Record<MaterialReportGroup, string> = {
       epi: 'EPI',
       epc: 'EPC',
       ferramental: 'Ferramental',
     };
-    const ok = generateMaterialGroupPDF(group, db);
+    const singleColab =
+      colaboradorIds?.length === 1
+        ? db.colaboradores.find((c) => c.id === colaboradorIds[0])
+        : null;
+    const ok = generateMaterialGroupPDF(group, db, { colaboradorIds });
     if (!ok) {
       notify(
-        `Nenhum item de ${labelMap[group]} cadastrado para gerar o relatório PDF.`,
+        singleColab
+          ? `Nenhuma retirada ou cautela de ${labelMap[group]} registrada para ${singleColab.nome}.`
+          : `Nenhuma retirada ou cautela de ${labelMap[group]} registrada para os colaboradores selecionados.`,
         'info'
       );
       return;
     }
+    const scopeText = singleColab ? ` de ${singleColab.nome}` : ' por colaborador';
     notify(
       group === 'ferramental'
-        ? 'Relatório PDF de Ferramental gerado.'
-        : `Relatório PDF de ${labelMap[group]} (com CA e Validade do CA) gerado.`
+        ? `Relatório PDF de Ferramental${scopeText} gerado.`
+        : `Relatório PDF de ${labelMap[group]}${scopeText} (com CA e Validade do CA) gerado.`
     );
   };
 
@@ -841,6 +851,7 @@ export default function App() {
             {route === 'produtos' && (
               <ProdutosView
                 produtos={db.produtos}
+                colaboradores={db.colaboradores}
                 categorias={db.categorias}
                 filter={filters.produtos}
                 onFilterChange={(k, v) => updateFilter('produtos', k, v)}
@@ -855,7 +866,9 @@ export default function App() {
                 onOpenScanner={() => setActiveModal({ type: 'scanner' })}
                 onImport={() => jumpToImport('produtos')}
                 onExportCSV={handleExportProdutosCSV}
-                onExportGroupPDF={handleGenerateMaterialGroupPDF}
+                onExportGroupPDF={(group, colabId) =>
+                  handleGenerateMaterialGroupPDF(group, colabId ? [colabId] : undefined)
+                }
               />
             )}
 
@@ -877,6 +890,12 @@ export default function App() {
                   setActiveModal({ type: 'code_label', target: { kind: 'colaborador', item } })
                 }
                 onExportPDF={(list) => handleGenerateColaboradoresPDF(list, true)}
+                onExportGroupPDF={(group, list) =>
+                  handleGenerateMaterialGroupPDF(
+                    group,
+                    list.map((c) => c.id)
+                  )
+                }
                 onExportCSV={handleExportColaboradoresCSV}
                 onImport={() => jumpToImport('colaboradores')}
               />
@@ -929,7 +948,7 @@ export default function App() {
                 onExportColaboradoresPDF={() =>
                   handleGenerateColaboradoresPDF(db.colaboradores, false)
                 }
-                onExportMaterialGroupPDF={handleGenerateMaterialGroupPDF}
+                onExportMaterialGroupPDF={(group) => handleGenerateMaterialGroupPDF(group)}
                 onExportReposicaoPDF={handleExportReposicaoPDF}
                 onExportProdutosCSV={() => handleExportProdutosCSV(db.produtos)}
                 onExportMovimentacoesCSV={() =>

@@ -289,6 +289,135 @@ export function getCaComplianceStatus(
   };
 }
 
+export interface ColaboradorMaterialReportEntry {
+  id: string;
+  dateIso: string;
+  dateDisplay: string;
+  sku: string;
+  produtoNome: string;
+  unidade: string;
+  lote: string;
+  quantidade: number;
+  sourceKind: 'Saída' | 'Empréstimo';
+  statusLabel: string;
+  obs: string;
+  caCompliance: CaComplianceInfo;
+}
+
+export interface ColaboradorMaterialReportGroup {
+  colaborador: Colaborador;
+  entries: ColaboradorMaterialReportEntry[];
+  totalItens: number;
+  totalQuantidade: number;
+}
+
+export function buildMaterialReportByColaborador(
+  db: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'movimentacoes' | 'emprestimos'>,
+  group: MaterialReportGroup,
+  opts?: { colaboradorIds?: string[]; nowMs?: number }
+): ColaboradorMaterialReportGroup[] {
+  const nowMs = opts?.nowMs ?? Date.now();
+  const todayStr = todayISODate(nowMs);
+  const allowedColabIds =
+    opts?.colaboradorIds && opts.colaboradorIds.length > 0
+      ? new Set(opts.colaboradorIds)
+      : null;
+
+  const groupProducts = new Map<string, Produto>();
+  for (const p of db.produtos) {
+    if (classifyMaterialReportGroup(p) === group) {
+      groupProducts.set(p.id, p);
+    }
+  }
+  if (!groupProducts.size) return [];
+
+  const colabMap = new Map<string, Colaborador>();
+  for (const c of db.colaboradores) {
+    if (!allowedColabIds || allowedColabIds.has(c.id)) {
+      colabMap.set(c.id, c);
+    }
+  }
+  if (!colabMap.size) return [];
+
+  const grouped = new Map<string, ColaboradorMaterialReportEntry[]>();
+  const pushEntry = (colaboradorId: string, entry: ColaboradorMaterialReportEntry) => {
+    const arr = grouped.get(colaboradorId) ?? [];
+    arr.push(entry);
+    grouped.set(colaboradorId, arr);
+  };
+
+  for (const m of db.movimentacoes) {
+    if (m.tipo !== 'Saída') continue;
+    const prod = groupProducts.get(m.produtoId);
+    if (!prod || !colabMap.has(m.colaboradorId)) continue;
+    pushEntry(m.colaboradorId, {
+      id: m.id,
+      dateIso: m.data,
+      dateDisplay: formatDateOnly(m.data),
+      sku: prod.sku,
+      produtoNome: prod.nome,
+      unidade: prod.unidade,
+      lote: prod.lote || '-',
+      quantidade: Number(m.quantidade || 0),
+      sourceKind: 'Saída',
+      statusLabel: 'Entregue',
+      obs: m.obs || '-',
+      caCompliance: getCaComplianceStatus(prod, nowMs),
+    });
+  }
+
+  for (const emp of db.emprestimos ?? []) {
+    const prod = groupProducts.get(emp.produtoId);
+    if (!prod || !colabMap.has(emp.colaboradorId)) continue;
+    const atrasado = isEmprestimoAtrasado(emp, todayStr);
+    const statusLabel =
+      emp.status === 'Devolvido'
+        ? `Devolvido${emp.dataDevolucao ? ` (${formatDateOnly(emp.dataDevolucao)})` : ''}`
+        : atrasado
+          ? `Atrasado (Prev. ${formatDateOnly(emp.dataPrevisao)})`
+          : `Em aberto (Prev. ${formatDateOnly(emp.dataPrevisao)})`;
+
+    pushEntry(emp.colaboradorId, {
+      id: emp.id,
+      dateIso: emp.dataRetirada,
+      dateDisplay: formatDateOnly(emp.dataRetirada),
+      sku: prod.sku,
+      produtoNome: prod.nome,
+      unidade: prod.unidade,
+      lote: prod.lote || '-',
+      quantidade: Number(emp.quantidade || 0),
+      sourceKind: 'Empréstimo',
+      statusLabel,
+      obs: [emp.obs, emp.condicaoDevolucao].filter(Boolean).join(' · ') || '-',
+      caCompliance: getCaComplianceStatus(prod, nowMs),
+    });
+  }
+
+  const results: ColaboradorMaterialReportGroup[] = [];
+  for (const [colaboradorId, entries] of grouped.entries()) {
+    const colaborador = colabMap.get(colaboradorId);
+    if (!colaborador || !entries.length) continue;
+
+    entries.sort((a, b) => {
+      const tb = new Date(b.dateIso).getTime();
+      const ta = new Date(a.dateIso).getTime();
+      if (!Number.isNaN(tb) && !Number.isNaN(ta) && tb !== ta) return tb - ta;
+      return b.dateIso.localeCompare(a.dateIso);
+    });
+
+    results.push({
+      colaborador,
+      entries,
+      totalItens: entries.length,
+      totalQuantidade: Math.round(entries.reduce((acc, e) => acc + e.quantidade, 0) * 1000) / 1000,
+    });
+  }
+
+  return results.sort((a, b) =>
+    a.colaborador.nome.localeCompare(b.colaborador.nome, 'pt-BR', { sensitivity: 'base' })
+  );
+}
+
 export function isEmprestimoAtrasado(emp: Emprestimo, todayStr: string = todayISODate()): boolean {
   if (emp.status === 'Devolvido') return false;
   if (!emp.dataPrevisao) return false;

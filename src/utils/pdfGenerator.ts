@@ -17,13 +17,12 @@ import {
   generateQrDataUrl,
 } from './codeGenerator';
 import {
+  buildMaterialReportByColaborador,
   computePurchaseSuggestions,
-  filterProdutosByReportGroup,
   formatCurrency,
   formatDate,
   formatDateOnly,
   formatQuantity,
-  getCaComplianceStatus,
   normalizeKey,
 } from './warehouseLogic';
 
@@ -651,170 +650,45 @@ export function generateColaboradoresPDF({
   return true;
 }
 
-// --- Relatórios por Grupo (EPI, EPC com CA/Validade do CA e Ferramental) ---
+// --- Relatórios por Colaborador (EPI, EPC com CA/Validade do CA e Ferramental) ---
 
 export function generateMaterialGroupPDF(
   group: MaterialReportGroup,
-  db: WarehouseDB
+  db: WarehouseDB,
+  opts?: { colaboradorIds?: string[] }
 ): boolean {
-  const items = filterProdutosByReportGroup(db.produtos, group);
-  if (!items.length) return false;
+  const sections = buildMaterialReportByColaborador(db, group, {
+    colaboradorIds: opts?.colaboradorIds,
+  });
+  if (!sections.length) return false;
 
-  const sorted = [...items].sort((a, b) =>
-    a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
-  );
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const nowIso = new Date().toISOString();
+  const labelMap: Record<MaterialReportGroup, string> = {
+    epi: 'EPI',
+    epc: 'EPC',
+    ferramental: 'Ferramental',
+  };
+  const labelGroup = labelMap[group];
+  const isCaGroup = group === 'epi' || group === 'epc';
 
-  if (group === 'epi' || group === 'epc') {
-    const labelGroup = group === 'epi' ? 'EPI' : 'EPC';
-    drawHeader(doc, `RELATÓRIO DE ${labelGroup} — CA E VALIDADES DO CA`, db.empresa);
-
-    const rowsWithCa = sorted.map((p) => ({
-      produto: p,
-      caInfo: getCaComplianceStatus(p),
-    }));
-
-    const totalUnidades = sorted.reduce((acc, p) => acc + Number(p.estoque || 0), 0);
-    const validos = rowsWithCa.filter((r) => r.caInfo.statusKind === 'ok').length;
-    const vencendo = rowsWithCa.filter((r) => r.caInfo.statusKind === 'vencendo').length;
-    const irregulares = rowsWithCa.filter(
-      (r) =>
-        r.caInfo.statusKind === 'vencido' ||
-        r.caInfo.statusKind === 'sem_ca' ||
-        r.caInfo.statusKind === 'sem_validade'
-    ).length;
-
-    doc.setTextColor(30, 41, 59);
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(14, 32, pageWidth - 28, 20, 2, 2, 'FD');
-
-    doc.setFontSize(8.5);
-    doc.setFont('helvetica', 'bold');
-    doc.text('Data de Emissão:', 18, 38.5);
-    doc.setFont('helvetica', 'normal');
-    doc.text(formatDate(nowIso), 46, 38.5);
-
-    doc.setFont('helvetica', 'bold');
-    doc.text(`Total de ${labelGroup}s:`, 108, 38.5);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`${sorted.length} itens (${formatQuantity(totalUnidades)} un)`, 134, 38.5);
-
-    doc.setFont('helvetica', 'bold');
-    doc.text('Situação dos CAs:', 18, 45.5);
-    doc.setFont('helvetica', 'normal');
-    doc.text(
-      `Válidos: ${validos}   |   A vencer (<=30d): ${vencendo}   |   Vencidos ou pendentes: ${irregulares}`,
-      49,
-      45.5
-    );
-
-    autoTable(doc, {
-      startY: 57,
-      head: [
-        [
-          'SKU',
-          `Descrição do ${labelGroup}`,
-          'CA',
-          'Validade do CA',
-          'Situação CA',
-          'Local',
-          'Saldo',
-        ],
-      ],
-      body: rowsWithCa.map(({ produto: p, caInfo }) => [
-        p.sku,
-        p.nome,
-        caInfo.ca || 'Não informado',
-        caInfo.validadeCa ? formatDateOnly(caInfo.validadeCa) : 'Não informada',
-        caInfo.statusLabel,
-        p.local || '-',
-        `${formatQuantity(p.estoque)} ${p.unidade}`,
-      ]),
-      theme: 'grid',
-      styles: {
-        font: 'helvetica',
-        fontSize: 7.7,
-        cellPadding: 2.5,
-        textColor: [30, 41, 59],
-        lineColor: [226, 232, 240],
-      },
-      headStyles: {
-        fillColor: [30, 64, 175],
-        textColor: 255,
-        fontStyle: 'bold',
-        fontSize: 8,
-      },
-      alternateRowStyles: { fillColor: [248, 250, 252] },
-      columnStyles: {
-        0: { cellWidth: 19, fontStyle: 'bold' },
-        1: { cellWidth: 'auto' },
-        2: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
-        3: { cellWidth: 28, halign: 'center' },
-        4: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-        5: { cellWidth: 18 },
-        6: { cellWidth: 20, halign: 'right' },
-      },
-      didParseCell(data) {
-        if (data.section === 'body' && (data.column.index === 2 || data.column.index === 3 || data.column.index === 4)) {
-          const entry = rowsWithCa[data.row.index];
-          if (!entry) return;
-          const kind = entry.caInfo.statusKind;
-          if (kind === 'vencido' || kind === 'sem_ca') {
-            data.cell.styles.textColor = [185, 28, 28];
-          } else if (kind === 'vencendo' || kind === 'sem_validade') {
-            data.cell.styles.textColor = [180, 83, 9];
-          } else if (data.column.index === 4) {
-            data.cell.styles.textColor = [4, 120, 87];
-          }
-        }
-      },
-      margin: { left: 14, right: 14, bottom: 24 },
-    });
-
-    const lastY =
-      ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 70) + 8;
-    if (lastY + 14 < pageHeight - 12) {
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.8);
-      doc.setTextColor(71, 85, 105);
-      doc.text(
-        `Nota de conformidade: Este relatório consolida os registros de ${labelGroup} com número de Certificado de Aprovação (CA) e respectiva data de validade.`,
-        14,
-        lastY
-      );
-    }
-
-    drawPageFooters(doc, nowIso);
-    doc.save(`R2T_ALMOX_FSA_Relatorio_${labelGroup}_CA_${nowIso.slice(0, 10)}.pdf`);
-    return true;
-  }
-
-  // Ferramental
-  drawHeader(doc, 'RELATÓRIO DE FERRAMENTAL E EQUIPAMENTOS', db.empresa);
-
-  const openLoansMap = new Map<string, number>();
-  for (const emp of db.emprestimos ?? []) {
-    if (emp.status === 'Em aberto') {
-      openLoansMap.set(emp.produtoId, (openLoansMap.get(emp.produtoId) ?? 0) + Number(emp.quantidade || 0));
-    }
-  }
-
-  const totalUnidades = sorted.reduce((acc, p) => acc + Number(p.estoque || 0), 0);
-  const totalCautela = sorted.reduce((acc, p) => acc + (openLoansMap.get(p.id) ?? 0), 0);
-  const criticos = sorted.filter((p) => Number(p.estoque) <= Number(p.minimo)).length;
-  const valorTotal = sorted.reduce(
-    (acc, p) => acc + Number(p.estoque || 0) * Number(p.preco || 0),
-    0
+  drawHeader(
+    doc,
+    isCaGroup
+      ? `RELATÓRIO DE ${labelGroup} POR COLABORADOR — CA E VALIDADES DO CA`
+      : 'RELATÓRIO DE FERRAMENTAL POR COLABORADOR',
+    db.empresa
   );
+
+  const allEntries = sections.flatMap((s) => s.entries);
+  const totalQtd = sections.reduce((acc, s) => acc + s.totalQuantidade, 0);
 
   doc.setTextColor(30, 41, 59);
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
-  doc.roundedRect(14, 32, pageWidth - 28, 20, 2, 2, 'FD');
+  doc.roundedRect(14, 32, pageWidth - 28, 19, 2, 2, 'FD');
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
@@ -823,81 +697,258 @@ export function generateMaterialGroupPDF(
   doc.text(formatDate(nowIso), 46, 38.5);
 
   doc.setFont('helvetica', 'bold');
-  doc.text('Itens Cadastrados:', 108, 38.5);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`${sorted.length} (${formatQuantity(totalUnidades)} un em estoque)`, 139, 38.5);
-
-  doc.setFont('helvetica', 'bold');
-  doc.text('Resumo Ferramental:', 18, 45.5);
+  doc.text('Colaboradores:', 108, 38.5);
   doc.setFont('helvetica', 'normal');
   doc.text(
-    `Em cautela: ${formatQuantity(totalCautela)} un   |   Estoque crítico: ${criticos}   |   Valor total: ${formatCurrency(valorTotal)}`,
-    53,
-    45.5
+    `${sections.length} (${allEntries.length} ${allEntries.length === 1 ? 'registro' : 'registros'} / ${formatQuantity(totalQtd)} un)`,
+    133,
+    38.5
   );
 
-  autoTable(doc, {
-    startY: 57,
-    head: [['SKU', 'Ferramenta / Equipamento', 'Patrimônio / Lote', 'Local', 'Saldo', 'Cautela', 'Mín.', 'Valor Total']],
-    body: sorted.map((p) => {
-      const emCautela = openLoansMap.get(p.id) ?? 0;
-      const valItem = Number(p.estoque || 0) * Number(p.preco || 0);
-      return [
-        p.sku,
-        p.nome,
-        p.lote || '-',
-        p.local || '-',
-        `${formatQuantity(p.estoque)} ${p.unidade}`,
-        emCautela > 0 ? `${formatQuantity(emCautela)} ${p.unidade}` : '0',
-        formatQuantity(p.minimo),
-        formatCurrency(valItem),
-      ];
-    }),
-    foot: [['', '', '', '', '', '', 'TOTAL:', formatCurrency(valorTotal)]],
-    theme: 'grid',
-    styles: {
-      font: 'helvetica',
-      fontSize: 7.7,
-      cellPadding: 2.5,
-      textColor: [30, 41, 59],
-      lineColor: [226, 232, 240],
-    },
-    headStyles: {
-      fillColor: [30, 64, 175],
-      textColor: 255,
-      fontStyle: 'bold',
-      fontSize: 8,
-    },
-    footStyles: {
-      fillColor: [241, 245, 249],
-      textColor: [15, 23, 42],
-      fontStyle: 'bold',
-    },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    columnStyles: {
-      0: { cellWidth: 20, fontStyle: 'bold' },
-      1: { cellWidth: 'auto' },
-      2: { cellWidth: 24 },
-      3: { cellWidth: 18 },
-      4: { cellWidth: 19, halign: 'right' },
-      5: { cellWidth: 18, halign: 'center' },
-      6: { cellWidth: 14, halign: 'right' },
-      7: { cellWidth: 24, halign: 'right' },
-    },
-    didParseCell(data) {
-      if (data.section === 'body' && data.column.index === 4) {
-        const p = sorted[data.row.index];
-        if (p && Number(p.estoque) <= Number(p.minimo)) {
-          data.cell.styles.textColor = [185, 28, 28];
-          data.cell.styles.fontStyle = 'bold';
-        }
-      }
-    },
-    margin: { left: 14, right: 14, bottom: 20 },
+  if (isCaGroup) {
+    const validos = allEntries.filter((e) => e.caCompliance.statusKind === 'ok').length;
+    const vencendo = allEntries.filter((e) => e.caCompliance.statusKind === 'vencendo').length;
+    const irregulares = allEntries.filter(
+      (e) =>
+        e.caCompliance.statusKind === 'vencido' ||
+        e.caCompliance.statusKind === 'sem_ca' ||
+        e.caCompliance.statusKind === 'sem_validade'
+    ).length;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Conformidade CA:', 18, 45.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Válidos: ${validos}   |   A vencer (<=30d): ${vencendo}   |   Vencidos ou pendentes: ${irregulares}`,
+      49,
+      45.5
+    );
+  } else {
+    const emAberto = allEntries.filter((e) => e.statusLabel.startsWith('Em aberto')).length;
+    const atrasados = allEntries.filter((e) => e.statusLabel.startsWith('Atrasado')).length;
+    const devolvidos = allEntries.filter((e) => e.statusLabel.startsWith('Devolvido')).length;
+    const saidas = allEntries.filter((e) => e.sourceKind === 'Saída').length;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Resumo por Uso:', 18, 45.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(
+      `Saídas: ${saidas}   |   Em aberto: ${emAberto}   |   Atrasados: ${atrasados}   |   Devolvidos: ${devolvidos}`,
+      48,
+      45.5
+    );
+  }
+
+  let cursorY = 56;
+
+  sections.forEach((sec, idx) => {
+    const c = sec.colaborador;
+    if (idx > 0 && cursorY + 56 > pageHeight - 16) {
+      doc.addPage();
+      cursorY = 18;
+    }
+
+    // Collaborator Section Banner
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(14, cursorY, pageWidth - 28, 15, 1.5, 1.5, 'FD');
+
+    doc.setFillColor(127, 29, 29);
+    doc.rect(14, cursorY, 3, 15, 'F');
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.text(`${c.nome} — Matrícula: ${c.matricula}`, 20, cursorY + 5.6);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `Setor: ${c.setor}   |   Cargo: ${c.cargo}   |   Status: ${c.status}   |   Itens: ${sec.totalItens} (${formatQuantity(sec.totalQuantidade)} un)`,
+      20,
+      cursorY + 11.4
+    );
+
+    if (isCaGroup) {
+      autoTable(doc, {
+        startY: cursorY + 17,
+        head: [
+          [
+            'Data',
+            'SKU',
+            `Descrição do ${labelGroup}`,
+            'CA',
+            'Validade do CA',
+            'Situação CA',
+            'Qtd',
+            'Situação / Obs',
+          ],
+        ],
+        body: sec.entries.map((entry) => [
+          entry.dateDisplay,
+          entry.sku,
+          entry.produtoNome,
+          entry.caCompliance.ca || 'Não informado',
+          entry.caCompliance.validadeCa
+            ? formatDateOnly(entry.caCompliance.validadeCa)
+            : 'Não informada',
+          entry.caCompliance.statusLabel,
+          `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
+          entry.sourceKind === 'Empréstimo'
+            ? `${entry.statusLabel}${entry.obs && entry.obs !== '-' ? ` · ${entry.obs}` : ''}`
+            : entry.obs,
+        ]),
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.4,
+          cellPadding: 2.2,
+          textColor: [30, 41, 59],
+          lineColor: [226, 232, 240],
+        },
+        headStyles: {
+          fillColor: [30, 64, 175],
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.5,
+        },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: {
+          0: { cellWidth: 19, halign: 'center' },
+          1: { cellWidth: 17, fontStyle: 'bold' },
+          2: { cellWidth: 'auto' },
+          3: { cellWidth: 17, halign: 'center', fontStyle: 'bold' },
+          4: { cellWidth: 27, halign: 'center' },
+          5: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
+          6: { cellWidth: 16, halign: 'right' },
+          7: { cellWidth: 26 },
+        },
+        didParseCell(data) {
+          if (
+            data.section === 'body' &&
+            (data.column.index === 3 || data.column.index === 4 || data.column.index === 5)
+          ) {
+            const entry = sec.entries[data.row.index];
+            if (!entry) return;
+            const kind = entry.caCompliance.statusKind;
+            if (kind === 'vencido' || kind === 'sem_ca') {
+              data.cell.styles.textColor = [185, 28, 28];
+            } else if (kind === 'vencendo' || kind === 'sem_validade') {
+              data.cell.styles.textColor = [180, 83, 9];
+            } else if (data.column.index === 5) {
+              data.cell.styles.textColor = [4, 120, 87];
+            }
+          }
+        },
+        margin: { left: 14, right: 14, bottom: 20 },
+      });
+    } else {
+      autoTable(doc, {
+        startY: cursorY + 17,
+        head: [
+          [
+            'Retirada',
+            'SKU',
+            'Ferramenta / Equipamento',
+            'Patrimônio / Lote',
+            'Qtd',
+            'Situação / Prev.',
+            'Obs',
+          ],
+        ],
+        body: sec.entries.map((entry) => [
+          entry.dateDisplay,
+          entry.sku,
+          entry.produtoNome,
+          entry.lote,
+          `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
+          entry.statusLabel,
+          entry.obs,
+        ]),
+        theme: 'grid',
+        styles: {
+          font: 'helvetica',
+          fontSize: 7.5,
+          cellPadding: 2.3,
+          textColor: [30, 41, 59],
+          lineColor: [226, 232, 240],
+        },
+        headStyles: {
+          fillColor: [30, 64, 175],
+          textColor: 255,
+          fontStyle: 'bold',
+          fontSize: 7.8,
+        },
+        alternateRowStyles: { fillColor: [248, 250, 252] },
+        columnStyles: {
+          0: { cellWidth: 19, halign: 'center' },
+          1: { cellWidth: 18, fontStyle: 'bold' },
+          2: { cellWidth: 'auto' },
+          3: { cellWidth: 24 },
+          4: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+          5: { cellWidth: 32 },
+          6: { cellWidth: 32 },
+        },
+        didParseCell(data) {
+          if (data.section === 'body' && data.column.index === 5) {
+            const val = String(data.cell.raw ?? '');
+            if (val.startsWith('Atrasado')) {
+              data.cell.styles.textColor = [185, 28, 28];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Em aberto')) {
+              data.cell.styles.textColor = [180, 83, 9];
+              data.cell.styles.fontStyle = 'bold';
+            } else if (val.startsWith('Devolvido') || val === 'Entregue') {
+              data.cell.styles.textColor = [4, 120, 87];
+            }
+          }
+        },
+        margin: { left: 14, right: 14, bottom: 20 },
+      });
+    }
+
+    const lastY =
+      (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ??
+      cursorY + 32;
+
+    let sigBoxY = lastY + 4;
+    if (sigBoxY + 25 > pageHeight - 14) {
+      doc.addPage();
+      sigBoxY = 18;
+    }
+
+    doc.setDrawColor(226, 232, 240);
+    doc.setFillColor(250, 250, 252);
+    doc.roundedRect(14, sigBoxY, pageWidth - 28, 23, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    const declText = isCaGroup
+      ? `Declaro ter recebido os itens de ${labelGroup} acima listados, com respectivo CA e orientação de uso e conservação.`
+      : 'Declaro ter retirado as ferramentas/equipamentos acima listados e me responsabilizo por sua guarda e devolução.';
+    doc.text(declText, 18, sigBoxY + 5.2);
+
+    const lineY = sigBoxY + 15.5;
+    doc.setDrawColor(100, 116, 139);
+    doc.line(22, lineY, 96, lineY);
+    doc.line(114, lineY, 188, lineY);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`${c.nome} (Mat. ${c.matricula})`, 59, lineY + 3.8, { align: 'center' });
+    doc.text('Responsável — R2T ALMOX.FSA', 151, lineY + 3.8, { align: 'center' });
+
+    cursorY = sigBoxY + 23 + 8;
   });
 
   drawPageFooters(doc, nowIso);
-  doc.save(`R2T_ALMOX_FSA_Relatorio_Ferramental_${nowIso.slice(0, 10)}.pdf`);
+  const singleMode =
+    sections.length === 1 && opts?.colaboradorIds?.length === 1;
+  const fileName = singleMode
+    ? `R2T_ALMOX_FSA_Relatorio_${labelGroup}_${normalizeKey(sections[0].colaborador.nome)}_${nowIso.slice(0, 10)}.pdf`
+    : `R2T_ALMOX_FSA_Relatorio_${labelGroup}_Por_Colaborador_${nowIso.slice(0, 10)}.pdf`;
+  doc.save(fileName);
   return true;
 }
 

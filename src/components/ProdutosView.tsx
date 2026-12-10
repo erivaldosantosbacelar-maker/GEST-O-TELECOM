@@ -10,11 +10,16 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import type { MaterialReportGroup, Produto, ProdutosFilter } from '../types/warehouse';
+import { useState } from 'react';
+import type {
+  Colaborador,
+  MaterialReportGroup,
+  Produto,
+  ProdutosFilter,
+} from '../types/warehouse';
 import {
   classifyMaterialReportGroup,
   filterProdutos,
-  filterProdutosByReportGroup,
   formatCurrency,
   formatDateOnly,
   formatQuantity,
@@ -24,6 +29,7 @@ import {
 
 interface ProdutosViewProps {
   produtos: Produto[];
+  colaboradores?: Colaborador[];
   categorias: string[];
   filter: ProdutosFilter;
   onFilterChange: <K extends keyof ProdutosFilter>(key: K, value: ProdutosFilter[K]) => void;
@@ -36,11 +42,12 @@ interface ProdutosViewProps {
   onOpenScanner: () => void;
   onImport: () => void;
   onExportCSV: (list: Produto[]) => void;
-  onExportGroupPDF: (group: MaterialReportGroup) => void;
+  onExportGroupPDF: (group: MaterialReportGroup, colaboradorId?: string) => void;
 }
 
 export function ProdutosView({
   produtos,
+  colaboradores = [],
   categorias,
   filter,
   onFilterChange,
@@ -55,11 +62,12 @@ export function ProdutosView({
   onExportCSV,
   onExportGroupPDF,
 }: ProdutosViewProps) {
+  const [reportColabId, setReportColabId] = useState('');
   const list = filterProdutos(produtos, filter);
   const hasFilter = Boolean(filter.query || filter.categoria || filter.estoque);
-  const epiCount = filterProdutosByReportGroup(produtos, 'epi').length;
-  const epcCount = filterProdutosByReportGroup(produtos, 'epc').length;
-  const ferramentalCount = filterProdutosByReportGroup(produtos, 'ferramental').length;
+  const sortedColabs = [...colaboradores].sort((a, b) =>
+    a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+  );
 
   return (
     <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -116,32 +124,45 @@ export function ProdutosView({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
           <span className="text-xs font-medium text-slate-500">
-            Relatórios PDF por categoria (EPI e EPC incluem CA e Validade do CA):
+            Relatórios PDF por colaborador (EPI e EPC incluem CA e Validade do CA):
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Selecionar colaborador para relatório PDF"
+              value={reportColabId}
+              onChange={(e) => setReportColabId(e.target.value)}
+              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[220px]"
+            >
+              <option value="">Todos os colaboradores</option>
+              {sortedColabs.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nome} ({c.matricula})
+                </option>
+              ))}
+            </select>
             <button
               type="button"
-              onClick={() => onExportGroupPDF('epi')}
+              onClick={() => onExportGroupPDF('epi', reportColabId || undefined)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-3.5 h-3.5" />
-              Relatório PDF EPI ({epiCount})
+              Relatório PDF EPI
             </button>
             <button
               type="button"
-              onClick={() => onExportGroupPDF('epc')}
+              onClick={() => onExportGroupPDF('epc', reportColabId || undefined)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-3.5 h-3.5" />
-              Relatório PDF EPC ({epcCount})
+              Relatório PDF EPC
             </button>
             <button
               type="button"
-              onClick={() => onExportGroupPDF('ferramental')}
+              onClick={() => onExportGroupPDF('ferramental', reportColabId || undefined)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-3.5 h-3.5" />
-              Relatório PDF Ferramental ({ferramentalCount})
+              Relatório PDF Ferramental
             </button>
           </div>
         </div>

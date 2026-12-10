@@ -10,7 +10,11 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import type { Colaborador, ColaboradoresFilter } from '../types/warehouse';
+import type {
+  Colaborador,
+  ColaboradoresFilter,
+  MaterialReportGroup,
+} from '../types/warehouse';
 import { filterColaboradores, formatDateOnly } from '../utils/warehouseLogic';
 
 interface ColaboradoresViewProps {
@@ -29,6 +33,7 @@ interface ColaboradoresViewProps {
   onViewHistory: (colaboradorNome: string) => void;
   onOpenCode: (colaborador: Colaborador) => void;
   onExportPDF: (list: Colaborador[]) => void;
+  onExportGroupPDF: (group: MaterialReportGroup, list: Colaborador[]) => void;
   onExportCSV: (list: Colaborador[]) => void;
   onImport: () => void;
 }
@@ -46,6 +51,7 @@ export function ColaboradoresView({
   onViewHistory,
   onOpenCode,
   onExportPDF,
+  onExportGroupPDF,
   onExportCSV,
   onImport,
 }: ColaboradoresViewProps) {
@@ -100,6 +106,38 @@ export function ColaboradoresView({
             >
               <UserPlus className="w-3.5 h-3.5" />
               Novo colaborador
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-slate-100">
+          <span className="text-xs font-medium text-slate-500">
+            Relatórios PDF por colaborador (EPI e EPC incluem CA e Validade do CA):
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('epi', list)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF EPI
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('epc', list)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF EPC
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportGroupPDF('ferramental', list)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Relatório PDF Ferramental
             </button>
           </div>
         </div>
@@ -249,6 +287,36 @@ export function ColaboradoresView({
                       >
                         <PackagePlus className="w-3.5 h-3.5" />
                         Lançar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExportGroupPDF('epi', [c])}
+                        aria-label={`Relatório PDF EPI de ${c.nome}`}
+                        title={`Relatório PDF de EPI (com CA e Validade do CA) de ${c.nome}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md transition-colors"
+                      >
+                        <FileText className="w-3 h-3" />
+                        EPI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExportGroupPDF('epc', [c])}
+                        aria-label={`Relatório PDF EPC de ${c.nome}`}
+                        title={`Relatório PDF de EPC (com CA e Validade do CA) de ${c.nome}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md transition-colors"
+                      >
+                        <FileText className="w-3 h-3" />
+                        EPC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onExportGroupPDF('ferramental', [c])}
+                        aria-label={`Relatório PDF Ferramental de ${c.nome}`}
+                        title={`Relatório PDF de Ferramental de ${c.nome}`}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md transition-colors mr-1"
+                      >
+                        <FileText className="w-3 h-3" />
+                        Ferram.
                       </button>
                       <button
                         type="button"

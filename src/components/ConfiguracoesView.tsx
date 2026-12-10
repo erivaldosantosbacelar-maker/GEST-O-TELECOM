@@ -89,7 +89,7 @@ export function ConfiguracoesView({
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-rose-600" />
-              EPI com CA e Validade (PDF)
+              EPI por Colaborador — CA e Validade (PDF)
             </button>
             <button
               type="button"
@@ -97,7 +97,7 @@ export function ConfiguracoesView({
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-rose-600" />
-              EPC com CA e Validade (PDF)
+              EPC por Colaborador — CA e Validade (PDF)
             </button>
             <button
               type="button"
@@ -105,7 +105,7 @@ export function ConfiguracoesView({
               className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-rose-600" />
-              Ferramental (PDF)
+              Ferramental por Colaborador (PDF)
             </button>
             <button
               type="button"

@@ -19,6 +19,7 @@ import {
   applyBatchMovimentacao,
   applyInventarioAdjustments,
   buildColaboradoresCSV,
+  buildMaterialReportByColaborador,
   buildMovimentacoesCSV,
   buildProdutosCSV,
   classifyMaterialReportGroup,
@@ -538,6 +539,79 @@ test('EPI, EPC, and Ferramental classification and CA / Validade do CA complianc
 
   const missingCa = getCaComplianceStatus({ lote: 'LT-2026', validadeCa: '' }, now);
   assert.equal(missingCa.statusKind, 'sem_ca');
+});
+
+test('buildMaterialReportByColaborador groups EPI, EPC (with CA/Validade), and Ferramental strictly per collaborator', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const db = createDefaultDB(now);
+
+  // EPI: excludes M001 (Entrada by C003), includes M002 (Saída to C001) and EMP002 (Loan to C002)
+  const epiSections = buildMaterialReportByColaborador(db, 'epi', { nowMs: now });
+  assert.equal(epiSections.length, 2);
+  assert.equal(epiSections[0].colaborador.id, 'C001');
+  assert.equal(epiSections[0].entries[0].sku, 'EPI-001');
+  assert.equal(epiSections[0].entries[0].caCompliance.ca, '35842');
+  assert.ok(epiSections[0].entries[0].caCompliance.validadeCa);
+  assert.equal(epiSections[1].colaborador.id, 'C002');
+  assert.equal(epiSections[1].entries[0].sku, 'EPI-018');
+  assert.equal(epiSections[1].entries[0].caCompliance.ca, '31469');
+
+  // Single-collaborator filter
+  const onlyC001 = buildMaterialReportByColaborador(db, 'epi', {
+    colaboradorIds: ['C001'],
+    nowMs: now,
+  });
+  assert.equal(onlyC001.length, 1);
+  assert.equal(onlyC001[0].colaborador.matricula, '1042');
+
+  // Ferramental: C001 (EMP001 Furadeira) & C002 (M003 Disco de Corte)
+  const ferrSections = buildMaterialReportByColaborador(db, 'ferramental', { nowMs: now });
+  assert.equal(ferrSections.length, 2);
+  assert.equal(ferrSections[0].colaborador.id, 'C001');
+  assert.equal(ferrSections[0].entries[0].sku, 'FER-031');
+  assert.ok(ferrSections[0].entries[0].statusLabel.startsWith('Atrasado'));
+  assert.equal(ferrSections[1].colaborador.id, 'C002');
+  assert.equal(ferrSections[1].entries[0].sku, 'FER-012');
+
+  // EPC: add EPC item with CA and Validade do CA and issue Saída to C001
+  const dbWithEpc = {
+    ...db,
+    produtos: [
+      ...db.produtos,
+      {
+        id: 'P007',
+        sku: 'EPC-001',
+        codigoBarras: '7891000001073',
+        nome: 'Trava-Quedas Retrátil 6m',
+        categoria: 'EPCs',
+        unidade: 'UN',
+        estoque: 5,
+        minimo: 1,
+        preco: 650,
+        local: 'E1-P01',
+        lote: 'TQ-01',
+        validade: '',
+        ca: '44910',
+        validadeCa: '2028-12-31',
+        dataCadastro: '2026-01-10',
+      },
+    ],
+  };
+  const movRes = applyBatchMovimentacao(dbWithEpc, {
+    tipo: 'Saída',
+    colaboradorId: 'C001',
+    fornecedorId: '',
+    obs: 'Trabalho em altura torre B',
+    items: [{ produtoId: 'P007', quantidade: 1 }],
+  });
+  assert.equal(movRes.ok, true);
+  if (movRes.ok) {
+    const epcSections = buildMaterialReportByColaborador(movRes.db, 'epc', { nowMs: now });
+    assert.equal(epcSections.length, 1);
+    assert.equal(epcSections[0].colaborador.id, 'C001');
+    assert.equal(epcSections[0].entries[0].caCompliance.ca, '44910');
+    assert.equal(epcSections[0].entries[0].caCompliance.validadeCa, '2028-12-31');
+  }
 });
 
 
