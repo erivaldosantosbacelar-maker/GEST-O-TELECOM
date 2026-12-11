@@ -507,7 +507,7 @@ export function MovimentacaoModal({
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-1">
-                        PDF completo com CA e Validade do CA em todas as categorias (EPI, EPC, Ferramental e demais).
+                        PDF por categoria: EPI e EPC com CA e Validade do CA; Ferramental e demais materiais sem CA.
                       </p>
                     </button>
                   </div>
@@ -795,7 +795,7 @@ export function MovimentacaoModal({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
                       <tr>
-                        <th className="px-3.5 py-2.5">Material / CA e Validade do CA</th>
+                        <th className="px-3.5 py-2.5">Material / CA (EPI e EPC)</th>
                         <th className="px-3 py-2.5">Categoria</th>
                         <th className="px-3 py-2.5 text-right">Qtd</th>
                         <th className="px-3 py-2.5 text-right">Saldo após</th>
@@ -835,37 +835,39 @@ export function MovimentacaoModal({
                                   </span>
                                   {prod.nome}
                                 </div>
-                                <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                                  <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
-                                    <span className="font-semibold text-slate-600">CA:</span>
-                                    <input
-                                      type="text"
-                                      aria-label={`CA de ${prod.nome}`}
-                                      value={item.ca ?? ''}
-                                      onChange={(e) =>
-                                        handleUpdateCartItem(item.produtoId, {
-                                          ca: e.target.value,
-                                        })
-                                      }
-                                      placeholder="Nº CA"
-                                      className="w-24 px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                    />
-                                  </label>
-                                  <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
-                                    <span className="font-semibold text-slate-600">Val. CA:</span>
-                                    <input
-                                      type="date"
-                                      aria-label={`Validade do CA de ${prod.nome}`}
-                                      value={item.validadeCa ?? ''}
-                                      onChange={(e) =>
-                                        handleUpdateCartItem(item.produtoId, {
-                                          validadeCa: e.target.value,
-                                        })
-                                      }
-                                      className="px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                                    />
-                                  </label>
-                                </div>
+                                {(grp === 'epi' || grp === 'epc') && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                    <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
+                                      <span className="font-semibold text-slate-600">CA:</span>
+                                      <input
+                                        type="text"
+                                        aria-label={`CA de ${prod.nome}`}
+                                        value={item.ca ?? ''}
+                                        onChange={(e) =>
+                                          handleUpdateCartItem(item.produtoId, {
+                                            ca: e.target.value,
+                                          })
+                                        }
+                                        placeholder="Nº CA"
+                                        className="w-24 px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                      />
+                                    </label>
+                                    <label className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-500">
+                                      <span className="font-semibold text-slate-600">Val. CA:</span>
+                                      <input
+                                        type="date"
+                                        aria-label={`Validade do CA de ${prod.nome}`}
+                                        value={item.validadeCa ?? ''}
+                                        onChange={(e) =>
+                                          handleUpdateCartItem(item.produtoId, {
+                                            validadeCa: e.target.value,
+                                          })
+                                        }
+                                        className="px-2 py-1 text-[11px] font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                      />
+                                    </label>
+                                  </div>
+                                )}
                               </td>
                               <td className="px-3 py-2.5 whitespace-nowrap">
                                 <select

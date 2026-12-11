@@ -301,7 +301,7 @@ export function MovimentacoesView({
                       {prod && (() => {
                         const grp = classifyMaterialReportGroup(prod);
                         const caInfo = getCaComplianceStatus(prod);
-                        const showCa = grp === 'epi' || grp === 'epc' || Boolean(caInfo.ca || caInfo.validadeCa);
+                        const showCa = grp === 'epi' || grp === 'epc';
                         return (
                           <span className="text-xs font-mono text-slate-400 block mt-0.5">
                             {prod.sku} · {prod.categoria}

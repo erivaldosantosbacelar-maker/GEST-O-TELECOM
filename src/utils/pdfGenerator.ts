@@ -755,10 +755,6 @@ export function generateMovimentacoesPDF({
         margin: { left: 14, right: 14, bottom: 20 },
       });
     } else {
-      const caInfos = rows.map((m) => {
-        const prod = prodMap.get(m.produtoId);
-        return prod ? getCaComplianceStatus(prod) : getCaComplianceStatus({});
-      });
       autoTable(doc, {
         startY,
         head: [
@@ -768,23 +764,14 @@ export function generateMovimentacoesPDF({
             'Categoria',
             'SKU',
             'Material',
-            'CA',
-            'Validade / Prev. Venc. CA',
             'Qtd',
             'Colaborador / Obs',
           ],
         ],
-        body: rows.map((m, rIdx) => {
+        body: rows.map((m) => {
           const prod = prodMap.get(m.produtoId);
           const colab = colMap.get(m.colaboradorId);
           const forn = fornMap.get(m.fornecedorId);
-          const caInfo = caInfos[rIdx];
-          const emptyCaLabel = sec.key === 'outros' ? 'Não inf.' : '-';
-          const valPrevText = caInfo.validadeCa
-            ? `${formatDateOnly(caInfo.validadeCa)}\n${caInfo.previsaoLabel}`
-            : caInfo.ca
-              ? `Não inf.\n${caInfo.previsaoLabel}`
-              : emptyCaLabel;
           const obsTexto =
             [colab ? colab.nome : '', forn ? forn.nome : '', m.obs || '']
               .filter(Boolean)
@@ -795,8 +782,6 @@ export function generateMovimentacoesPDF({
             prod ? prod.categoria : '-',
             prod ? prod.sku : '-',
             prod ? prod.nome : 'Material Removido',
-            caInfo.ca || emptyCaLabel,
-            valPrevText,
             `${formatQuantity(m.quantidade)} ${prod ? prod.unidade : ''}`.trim(),
             obsTexto,
           ];
@@ -804,8 +789,8 @@ export function generateMovimentacoesPDF({
         theme: 'grid',
         styles: {
           font: 'helvetica',
-          fontSize: 7.0,
-          cellPadding: 1.8,
+          fontSize: 7.2,
+          cellPadding: 2.0,
           textColor: [30, 41, 59],
           lineColor: [226, 232, 240],
         },
@@ -813,37 +798,17 @@ export function generateMovimentacoesPDF({
           fillColor: sec.accent,
           textColor: 255,
           fontStyle: 'bold',
-          fontSize: 7.1,
+          fontSize: 7.3,
         },
         alternateRowStyles: { fillColor: [248, 250, 252] },
         columnStyles: {
-          0: { cellWidth: 21 },
-          1: { cellWidth: 12, halign: 'center' },
-          2: { cellWidth: 19, fontStyle: 'bold' },
-          3: { cellWidth: 15 },
+          0: { cellWidth: 23 },
+          1: { cellWidth: 13, halign: 'center' },
+          2: { cellWidth: 22, fontStyle: 'bold' },
+          3: { cellWidth: 17 },
           4: { cellWidth: 'auto' },
-          5: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
-          6: { cellWidth: 28, halign: 'center' },
-          7: { cellWidth: 14, halign: 'right', fontStyle: 'bold' },
-          8: { cellWidth: 26 },
-        },
-        didParseCell(data) {
-          if (data.section === 'body' && (data.column.index === 5 || data.column.index === 6)) {
-            const info = caInfos[data.row.index];
-            if (!info) return;
-            if (info.statusKind === 'vencido') {
-              data.cell.styles.textColor = [185, 28, 28];
-            } else if (
-              info.statusKind === 'vencendo' ||
-              (info.ca && info.statusKind === 'sem_validade')
-            ) {
-              data.cell.styles.textColor = [180, 83, 9];
-            } else if (info.validadeCa && data.column.index === 6) {
-              data.cell.styles.textColor = [4, 120, 87];
-            } else if (!info.ca && !info.validadeCa) {
-              data.cell.styles.textColor = [100, 116, 139];
-            }
-          }
+          5: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 34 },
         },
         margin: { left: 14, right: 14, bottom: 20 },
       });
@@ -1096,7 +1061,7 @@ export function generateCautelaPDF(emp: Emprestimo, db: WarehouseDB): void {
     ['Colaborador', colab ? `${colab.nome} (Mat. ${colab.matricula})` : '-'],
     ['Setor / Cargo', colab ? `${colab.setor} — ${colab.cargo}` : '-'],
     ['Material / Equipamento', prod ? `[${prod.sku}] ${prod.nome}` : 'Material removido'],
-    ...(prodCa && (prodCa.ca || prodCa.validadeCa || prodGroup === 'epi' || prodGroup === 'epc')
+    ...(prodCa && (prodGroup === 'epi' || prodGroup === 'epc')
       ? [
           [
             'CA / Validade e Previsão',
@@ -1569,15 +1534,7 @@ export function generateMaterialGroupPDF(
         body: sec.entries.map((entry) => [
           entry.dateDisplay,
           entry.sku,
-          `${entry.produtoNome}\n[${entry.categoria}]${
-            entry.caCompliance.ca || entry.caCompliance.validadeCa
-              ? ` · CA ${entry.caCompliance.ca || 'Não inf.'}${
-                  entry.caCompliance.validadeCa
-                    ? ` (Val. ${formatDateOnly(entry.caCompliance.validadeCa)} · ${entry.caCompliance.previsaoLabel})`
-                    : ''
-                }`
-              : ''
-          }`,
+          `${entry.produtoNome}\n[${entry.categoria}]`,
           entry.lote,
           `${formatQuantity(entry.quantidade)} ${entry.unidade}`,
           entry.statusLabel,

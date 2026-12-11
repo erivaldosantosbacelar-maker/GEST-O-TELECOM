@@ -2712,7 +2712,9 @@ export function buildProdutosCSV(produtos: Produto[]): string {
   const header =
     'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Previsão Vencimento CA;Data de Cadastro';
   const lines = produtos.map((p) => {
-    const caInfo = getCaComplianceStatus(p);
+    const grp = classifyMaterialReportGroup(p);
+    const isEpiOrEpc = grp === 'epi' || grp === 'epc';
+    const caInfo = isEpiOrEpc ? getCaComplianceStatus(p) : null;
     return [
       csvCell(p.sku),
       csvCell(p.codigoBarras || ''),
@@ -2725,9 +2727,9 @@ export function buildProdutosCSV(produtos: Produto[]): string {
       csvCell(p.local || ''),
       csvCell(p.lote || ''),
       csvCell(formatDateOnly(p.validade)),
-      csvCell(p.ca || ''),
-      csvCell(formatDateOnly(p.validadeCa)),
-      csvCell(caInfo.validadeCa ? caInfo.previsaoLabel : ''),
+      csvCell(isEpiOrEpc ? caInfo?.ca || '' : ''),
+      csvCell(isEpiOrEpc && caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
+      csvCell(isEpiOrEpc && caInfo?.validadeCa ? caInfo.previsaoLabel : ''),
       csvCell(formatDateOnly(p.dataCadastro)),
     ].join(';');
   });
@@ -2744,7 +2746,9 @@ export function buildMovimentacoesCSV(
     const prod = db.produtos.find((p) => p.id === m.produtoId);
     const col = db.colaboradores.find((c) => c.id === m.colaboradorId);
     const forn = db.fornecedores.find((f) => f.id === m.fornecedorId);
-    const caInfo = prod ? getCaComplianceStatus(prod) : null;
+    const grp = prod ? classifyMaterialReportGroup(prod) : null;
+    const isEpiOrEpc = grp === 'epi' || grp === 'epc';
+    const caInfo = prod && isEpiOrEpc ? getCaComplianceStatus(prod) : null;
     return [
       csvCell(formatDate(m.data)),
       csvCell(m.tipo),

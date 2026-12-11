@@ -733,7 +733,7 @@ test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edit
       {
         produtoId: 'P099',
         quantidade: 1,
-        categoria: 'Geral',
+        categoria: 'EPIs',
         ca: '40512',
         validadeCa: '2028-09-15',
       },
@@ -743,6 +743,7 @@ test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edit
   if (res.ok) {
     const updatedBoot = res.db.produtos.find((p) => p.id === 'P099');
     assert.equal(updatedBoot?.estoque, 3);
+    assert.equal(updatedBoot?.categoria, 'EPIs');
     assert.equal(updatedBoot?.ca, '40512');
     assert.equal(updatedBoot?.validadeCa, '2028-09-15');
 
@@ -753,6 +754,17 @@ test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edit
     const movCsv = buildMovimentacoesCSV(res.created, res.db);
     assert.ok(movCsv.includes(';Categoria;CA;Validade do CA;Previsão Vencimento CA;'));
     assert.ok(movCsv.includes('"40512";"15/09/2028";"Vence'));
+
+    // Ferramental (with material validade) and demais materiais must NEVER emit CA or Validade do CA
+    const ferProd = res.db.produtos.find((p) => p.sku === 'FER-012')!;
+    const ferCsv = buildProdutosCSV([ferProd]);
+    assert.ok(ferCsv.includes(`;"${formatDateOnly(ferProd.validade)}";"";"";"";`));
+    assert.ok(!ferCsv.includes('Vence em'));
+
+    const ferMov = res.db.movimentacoes.find((m) => m.produtoId === ferProd.id)!;
+    const ferMovCsv = buildMovimentacoesCSV([ferMov], res.db);
+    assert.ok(ferMovCsv.includes(';"Ferramentas";"";"";"";'));
+    assert.ok(!ferMovCsv.includes('Vence em'));
   }
 });
 

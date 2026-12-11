@@ -273,7 +273,7 @@ export function ProdutosView({
                 const critico = Number(p.estoque) <= Number(p.minimo);
                 const expStatus = getExpiryStatus(p.validade);
                 const group = classifyMaterialReportGroup(p);
-                const showCa = group === 'epi' || group === 'epc' || Boolean(p.ca || p.validadeCa);
+                const showCa = group === 'epi' || group === 'epc';
                 const caInfo = showCa ? getCaComplianceStatus(p) : null;
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/80 transition-colors">
