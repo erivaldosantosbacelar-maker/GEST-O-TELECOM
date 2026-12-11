@@ -80,6 +80,7 @@ function drawPageFooters(doc: jsPDF, nowIso: string, fromPage = 1) {
 interface SesmetFor001PageOptions {
   colaborador: Colaborador;
   entries: ColaboradorMaterialReportEntry[];
+  documentTitle?: string;
   titleText?: string;
   itemColumnLabel?: string;
   empresa: WarehouseDB['empresa'];
@@ -107,7 +108,7 @@ function drawSesmetFor001FooterRange(
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
-    doc.setTextColor(30, 41, 59);
+    doc.setTextColor(107, 16, 36);
     doc.text('FOR_001: Controle de Fornecimento de EPI', pageWidth - 10, pageHeight - 10.2, {
       align: 'right',
     });
@@ -123,6 +124,7 @@ function drawSesmetFor001Page(
   {
     colaborador,
     entries,
+    documentTitle = 'FICHA DE SEGURANÇA SESMET 2026',
     titleText = "CONTROLE DE FORNECIMENTO DE EPI's",
     itemColumnLabel = 'EPI FORNECIDO',
     empresa,
@@ -137,29 +139,64 @@ function drawSesmetFor001Page(
   const marginX = 10;
   const contentW = 190; // A4 210mm - 20mm margins
 
-  // Subtle company identifier above official form frame if configured
-  if (empresa.nome) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
-    doc.setTextColor(100, 116, 139);
-    const empresaStr = `${empresa.nome}${empresa.cnpj ? ` — CNPJ: ${empresa.cnpj}` : ''}`;
-    doc.text(empresaStr.substring(0, 95), marginX, 7.2);
-  }
-
-  // Title box: CONTROLE DE FORNECIMENTO DE EPI's
-  doc.setDrawColor(51, 65, 85);
+  // Standard system header bar (#450816) with R2T ALMOX.FSA logomarca and document/form titles
+  const headerY = 8;
+  const headerH = 14.5;
+  doc.setDrawColor(69, 8, 22);
   doc.setLineWidth(0.35);
-  doc.setFillColor(241, 245, 249);
-  doc.rect(marginX, 9, contentW, 8.5, 'FD');
+  doc.setFillColor(69, 8, 22);
+  doc.rect(marginX, headerY, contentW, headerH, 'FD');
 
+  // Vector logomarca matching /public/icon.svg (#6b1024 badge + #fda4af accent)
+  const logoX = marginX + 2.2;
+  const logoY = headerY + 1.3;
+  const logoS = 11.9;
+  doc.setFillColor(107, 16, 36);
+  doc.setDrawColor(253, 164, 175);
+  doc.setLineWidth(0.25);
+  doc.roundedRect(logoX, logoY, logoS, logoS, 1.6, 1.6, 'FD');
+
+  doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text(titleText, marginX + contentW / 2, 14.6, { align: 'center' });
+  doc.setFontSize(8.8);
+  doc.text('R2T', logoX + logoS / 2, logoY + 5.5, { align: 'center' });
+
+  doc.setDrawColor(253, 164, 175);
+  doc.setLineWidth(0.32);
+  doc.line(logoX + 2.1, logoY + 6.7, logoX + logoS - 2.1, logoY + 6.7);
+
+  doc.setTextColor(255, 228, 230);
+  doc.setFontSize(3.3);
+  doc.text('ALMOX.FSA', logoX + logoS / 2, logoY + 9.6, { align: 'center' });
+
+  // Center Document Title & Form Title
+  const centerX = marginX + contentW / 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.6);
+  doc.setTextColor(255, 228, 230);
+  doc.text(documentTitle, centerX, headerY + 5.4, { align: 'center' });
+
+  doc.setFontSize(11.3);
+  doc.setTextColor(255, 255, 255);
+  doc.text(titleText, centerX, headerY + 11.4, { align: 'center' });
+
+  // Right system/company identifier
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.6);
+  doc.setTextColor(253, 164, 175);
+  const rightTop = empresa.nome ? empresa.nome.slice(0, 28).toUpperCase() : 'R2T ALMOX.FSA';
+  doc.text(rightTop, marginX + contentW - 2.5, headerY + 5.6, { align: 'right' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.1);
+  doc.setTextColor(226, 232, 240);
+  const rightSub = empresa.cnpj ? `CNPJ: ${empresa.cnpj}` : 'SESMET - FOR_001';
+  doc.text(rightSub, marginX + contentW - 2.5, headerY + 11.0, { align: 'right' });
 
   // Collaborator info grid (2 rows matching FOR_001 lines 4-5)
+  doc.setDrawColor(69, 8, 22);
   doc.setLineWidth(0.25);
-  const row1Y = 19;
+  const row1Y = 24.2;
   const rowH = 6.2;
 
   // Row 1: NOME | Matrícula | Função
@@ -222,11 +259,12 @@ function drawSesmetFor001Page(
 
   // TERMO DE RESPONSABILIDADE
   const termoHeaderY = row2Y + rowH + 2;
-  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(69, 8, 22);
+  doc.setFillColor(107, 16, 36);
   doc.rect(marginX, termoHeaderY, contentW, 5.4, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(255, 255, 255);
   doc.text('TERMO DE RESPONSABILIDADE', marginX + contentW / 2, termoHeaderY + 3.8, {
     align: 'center',
   });
@@ -280,14 +318,16 @@ function drawSesmetFor001Page(
 
   // CÓDIGO DE MOTIVOS
   const motivosY = termoBodyY + termoBodyH + 2;
-  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(69, 8, 22);
+  doc.setFillColor(107, 16, 36);
   doc.rect(marginX, motivosY, contentW, 5, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.6);
-  doc.setTextColor(15, 23, 42);
+  doc.setTextColor(255, 255, 255);
   doc.text('CÓDIGO DE MOTIVOS', marginX + contentW / 2, motivosY + 3.5, { align: 'center' });
 
   const motivosBodyY = motivosY + 5;
+  doc.setDrawColor(69, 8, 22);
   doc.rect(marginX, motivosBodyY, contentW, 9.8, 'D');
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.7);
@@ -346,12 +386,12 @@ function drawSesmetFor001Page(
           colSpan: 3,
           styles: {
             halign: 'center',
-            fillColor: [241, 245, 249],
-            textColor: [15, 23, 42],
+            fillColor: [69, 8, 22],
+            textColor: [255, 255, 255],
             fontStyle: 'bold',
             fontSize: 7.2,
             lineWidth: 0.25,
-            lineColor: [51, 65, 85],
+            lineColor: [69, 8, 22],
           },
         },
       ],
@@ -373,20 +413,20 @@ function drawSesmetFor001Page(
       font: 'helvetica',
       fontSize: 6.7,
       cellPadding: 1.6,
-      minCellHeight: 10.0,
+      minCellHeight: 9.8,
       valign: 'middle',
       textColor: [15, 23, 42],
-      lineColor: [51, 65, 85],
+      lineColor: [69, 8, 22],
       lineWidth: 0.25,
     },
     headStyles: {
-      fillColor: [241, 245, 249],
-      textColor: [15, 23, 42],
+      fillColor: [107, 16, 36],
+      textColor: 255,
       fontStyle: 'bold',
       fontSize: 7.0,
       minCellHeight: 5.5,
       halign: 'center',
-      lineColor: [51, 65, 85],
+      lineColor: [69, 8, 22],
       lineWidth: 0.25,
     },
     columnStyles: {
@@ -484,13 +524,21 @@ export function generateMovimentacoesPDF({
 
     const hasEpi = buckets.epi.length > 0;
     const hasEpc = buckets.epc.length > 0;
+    const sesmetTitle =
+      hasEpi && hasEpc
+        ? "CONTROLE DE FORNECIMENTO DE EPI's / EPC's"
+        : hasEpc
+          ? "CONTROLE DE FORNECIMENTO DE EPC's"
+          : "CONTROLE DE FORNECIMENTO DE EPI's";
+    doc.setProperties({
+      title: `FICHA DE SEGURANÇA SESMET 2026 - ${sesmetTitle}`,
+      subject: 'FOR_001: Controle de Fornecimento de EPI',
+    });
     drawSesmetFor001Page(doc, {
       colaborador: singleColab,
       entries: caEntries,
-      titleText:
-        hasEpc && !hasEpi
-          ? "CONTROLE DE FORNECIMENTO DE EPC's"
-          : "CONTROLE DE FORNECIMENTO DE EPI's",
+      documentTitle: 'FICHA DE SEGURANÇA SESMET 2026',
+      titleText: sesmetTitle,
       itemColumnLabel:
         hasEpi && hasEpc
           ? 'EPI / EPC FORNECIDO'
@@ -506,7 +554,7 @@ export function generateMovimentacoesPDF({
     if (remainingCount === 0) {
       drawSesmetFor001FooterRange(doc, 1, for001EndPage, db.empresa, nowIso);
       const suffix = `_${normalizeKey(singleColab.nome)}`;
-      doc.save(`R2T_ALMOX_FSA_Controle_EPI${suffix}_${nowIso.slice(0, 10)}.pdf`);
+      doc.save(`FICHA_DE_SEGURANCA_SESMET_2026${suffix}_${nowIso.slice(0, 10)}.pdf`);
       return true;
     }
 
@@ -1299,14 +1347,20 @@ export function generateMaterialGroupPDF(
   const isCaGroup = group === 'epi' || group === 'epc';
 
   if (isCaGroup) {
+    const sesmetTitle =
+      group === 'epc'
+        ? "CONTROLE DE FORNECIMENTO DE EPC's"
+        : "CONTROLE DE FORNECIMENTO DE EPI's";
+    doc.setProperties({
+      title: `FICHA DE SEGURANÇA SESMET 2026 - ${sesmetTitle}`,
+      subject: 'FOR_001: Controle de Fornecimento de EPI',
+    });
     sections.forEach((sec, idx) => {
       drawSesmetFor001Page(doc, {
         colaborador: sec.colaborador,
         entries: sec.entries,
-        titleText:
-          group === 'epc'
-            ? "CONTROLE DE FORNECIMENTO DE EPC's"
-            : "CONTROLE DE FORNECIMENTO DE EPI's",
+        documentTitle: 'FICHA DE SEGURANÇA SESMET 2026',
+        titleText: sesmetTitle,
         itemColumnLabel: group === 'epc' ? 'EPC FORNECIDO' : 'EPI FORNECIDO',
         empresa: db.empresa,
         nowIso,
@@ -1318,8 +1372,8 @@ export function generateMaterialGroupPDF(
     const singleMode =
       sections.length === 1 && opts?.colaboradorIds?.length === 1;
     const fileName = singleMode
-      ? `R2T_ALMOX_FSA_Controle_${labelGroup}_${normalizeKey(sections[0].colaborador.nome)}_${nowIso.slice(0, 10)}.pdf`
-      : `R2T_ALMOX_FSA_Controle_${labelGroup}_Por_Colaborador_${nowIso.slice(0, 10)}.pdf`;
+      ? `FICHA_DE_SEGURANCA_SESMET_2026_${labelGroup}_${normalizeKey(sections[0].colaborador.nome)}_${nowIso.slice(0, 10)}.pdf`
+      : `FICHA_DE_SEGURANCA_SESMET_2026_${labelGroup}_Por_Colaborador_${nowIso.slice(0, 10)}.pdf`;
     doc.save(fileName);
     return true;
   }
