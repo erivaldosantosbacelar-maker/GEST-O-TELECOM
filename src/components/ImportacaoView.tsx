@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
+  Database,
   Download,
   FolderOpen,
+  Layers,
   Package,
   SlidersHorizontal,
   Truck,
@@ -12,18 +15,50 @@ import {
 import { useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import * as XLSX from 'xlsx';
-import type { ImportTarget, ImportedRow } from '../types/warehouse';
-import { parseSpreadsheetBufferExact } from '../utils/spreadsheetReader';
+import type {
+  ImportTarget,
+  ImportedRow,
+  NewMovimentacaoImportRow,
+  WarehouseDB,
+} from '../types/warehouse';
+import {
+  type ParsedSheetResult,
+  type ParsedWorkbook,
+  parseWorkbookBufferExact,
+} from '../utils/spreadsheetReader';
 import {
   IMPORT_FIELD_SPECS,
   detectImportColumnMap,
+  formatDate,
+  formatDateOnly,
   mapImportedRows,
+  normalizeOriginalJsonDatabase,
+  normalizeText,
+  suggestImportTargetForSheet,
 } from '../utils/warehouseLogic';
+
+interface DetectedSheetBatch {
+  sheetName: string;
+  target: ImportTarget;
+  rows: ImportedRow[];
+}
 
 interface ImportacaoViewProps {
   target: ImportTarget;
+  db?: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'fornecedores'>;
   onTargetChange: (target: ImportTarget) => void;
-  onConfirmImport: (target: ImportTarget, rows: ImportedRow[], upsert: boolean) => void;
+  onConfirmImport: (
+    target: ImportTarget,
+    rows: ImportedRow[],
+    upsert: boolean,
+    options?: { adjustStock?: boolean }
+  ) => void;
+  onConfirmBatchImport?: (
+    batches: DetectedSheetBatch[],
+    upsert: boolean,
+    options?: { adjustStock?: boolean }
+  ) => void;
+  onRestoreJsonDatabase?: (dbData: Partial<WarehouseDB>) => void;
   onNotify: (text: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -40,40 +75,67 @@ const TARGET_META: Record<
 > = {
   produtos: {
     label: 'Materiais / Produtos',
-    desc: 'Importa catálogo, preços e saldos iniciais sem alterar códigos',
-    cols: 'SKU, CodigoBarras, Nome, Categoria, Unidade, Estoque, Minimo, Preco, Local, DataCadastro',
+    desc: 'Catálogo, saldos, lote, validade, CA e validade do CA originais',
+    cols: 'SKU, CodigoBarras, Nome, Categoria, Unidade, Estoque, Minimo, Preco, Local, Lote, Validade, CA, ValidadeCA, DataCadastro',
     keyField: 'sku',
     keyLabel: 'SKU',
     filename: 'Modelo_Materiais_R2T_ALMOX_FSA.xlsx',
   },
   colaboradores: {
     label: 'Colaboradores',
-    desc: 'Importa funcionários mantendo matrículas, setores e datas originais',
-    cols: 'Matricula, Nome, Setor, Cargo, Contato, Status, DataCadastro',
+    desc: 'Matrículas (com zeros à esquerda), setores, medidas EPI/uniforme e demissão',
+    cols: 'Matricula, Nome, Setor, Cargo, Contato, Status, NumBotina, NumCalca, NumCamisa, DataDemissao, DataCadastro',
     keyField: 'matricula',
     keyLabel: 'Matrícula',
     filename: 'Modelo_Colaboradores_R2T_ALMOX_FSA.xlsx',
   },
   fornecedores: {
     label: 'Fornecedores',
-    desc: 'Importa parceiros, CNPJs, sites e dados de contato originais',
+    desc: 'Parceiros, CNPJs, sites e dados de contato originais',
     cols: 'CNPJ, Nome, Categoria, Contato, Telefone, Email, Site, DataCadastro',
     keyField: 'cnpj',
     keyLabel: 'CNPJ',
     filename: 'Modelo_Fornecedores_R2T_ALMOX_FSA.xlsx',
   },
+  movimentacoes: {
+    label: 'Movimentações / Histórico',
+    desc: 'Entregas, saídas, entradas e histórico original de EPI, EPC e ferramentas',
+    cols: 'Data, Tipo, SKU, Material, Quantidade, Matricula, Colaborador, Fornecedor, Motivo, CA, ValidadeCA, Obs',
+    keyField: 'id',
+    keyLabel: 'ID / Registro',
+    filename: 'Modelo_Movimentacoes_R2T_ALMOX_FSA.xlsx',
+  },
+};
+
+const TARGET_ORDER: Record<ImportTarget, number> = {
+  produtos: 0,
+  colaboradores: 1,
+  fornecedores: 2,
+  movimentacoes: 3,
 };
 
 const MONO_PREVIEW_FIELDS = new Set([
   'id',
   'sku',
   'codigoBarras',
+  'produtoSku',
+  'produtoEan',
   'matricula',
+  'colaboradorMatricula',
   'cnpj',
+  'fornecedorCnpj',
+  'data',
   'dataCadastro',
+  'dataDemissao',
   'validade',
+  'ca',
+  'validadeCa',
   'telefone',
   'contato',
+  'numBotina',
+  'numCalca',
+  'numCamisa',
+  'quantidade',
 ]);
 
 function extractJsonRecords(parsed: unknown, target: ImportTarget): Record<string, unknown>[] {
@@ -82,11 +144,25 @@ function extractJsonRecords(parsed: unknown, target: ImportTarget): Record<strin
   }
   if (parsed && typeof parsed === 'object') {
     const obj = parsed as Record<string, unknown>;
-    const direct = obj[target];
-    if (Array.isArray(direct)) {
-      return direct.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+    const container =
+      obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)
+        ? (obj.data as Record<string, unknown>)
+        : obj;
+
+    const aliasMap: Record<ImportTarget, string[]> = {
+      produtos: ['produtos', 'materiais', 'items', 'itens', 'estoque'],
+      colaboradores: ['colaboradores', 'funcionarios', 'equipe', 'empregados'],
+      fornecedores: ['fornecedores', 'parceiros'],
+      movimentacoes: ['movimentacoes', 'movimentos', 'saidas', 'entregas', 'historico'],
+    };
+
+    for (const key of aliasMap[target]) {
+      const arr = container[key];
+      if (Array.isArray(arr)) {
+        return arr.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      }
     }
-    const firstArray = Object.values(obj).find((v) => Array.isArray(v));
+    const firstArray = Object.values(container).find((v) => Array.isArray(v));
     if (Array.isArray(firstArray)) {
       return firstArray.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
     }
@@ -94,17 +170,40 @@ function extractJsonRecords(parsed: unknown, target: ImportTarget): Record<strin
   return [];
 }
 
+function formatPreviewValue(field: string, rawVal: unknown): string {
+  if (rawVal === undefined || rawVal === null || rawVal === '') return '-';
+  if (field === 'data') return formatDate(String(rawVal));
+  if (
+    field === 'dataCadastro' ||
+    field === 'dataDemissao' ||
+    field === 'validade' ||
+    field === 'validadeCa'
+  ) {
+    return formatDateOnly(String(rawVal));
+  }
+  return String(rawVal);
+}
+
 export function ImportacaoView({
   target,
+  db,
   onTargetChange,
   onConfirmImport,
+  onConfirmBatchImport,
+  onRestoreJsonDatabase,
   onNotify,
 }: ImportacaoViewProps) {
+  const [workbook, setWorkbook] = useState<ParsedWorkbook | null>(null);
+  const [selectedSheet, setSelectedSheet] = useState('');
+  const [currentSheet, setCurrentSheet] = useState<ParsedSheetResult | null>(null);
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [rawRecords, setRawRecords] = useState<Record<string, unknown>[]>([]);
   const [columnMap, setColumnMap] = useState<Record<string, string>>({});
   const [fileName, setFileName] = useState('');
   const [upsert, setUpsert] = useState(true);
+  const [adjustStock, setAdjustStock] = useState(false);
+  const [jsonParsed, setJsonParsed] = useState<unknown>(null);
+  const [jsonDbCandidate, setJsonDbCandidate] = useState<Partial<WarehouseDB> | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -116,25 +215,134 @@ export function ImportacaoView({
     [rawRecords, target, columnMap]
   );
 
+  const detectedSheetBatches = useMemo<DetectedSheetBatch[]>(() => {
+    if (!workbook) return [];
+    const batches: DetectedSheetBatch[] = [];
+    for (const name of workbook.sheetNames) {
+      const sheet = workbook.sheets[name];
+      if (!sheet || sheet.rows.length === 0) continue;
+      const suggested = suggestImportTargetForSheet(name, sheet.headers);
+      if (!suggested) continue;
+      const rows = mapImportedRows(sheet.rows, suggested);
+      if (rows.length > 0) {
+        batches.push({ sheetName: name, target: suggested, rows });
+      }
+    }
+    return batches.sort((a, b) => TARGET_ORDER[a.target] - TARGET_ORDER[b.target]);
+  }, [workbook]);
+
+  const movUnmatchedProductCount = useMemo(() => {
+    if (target !== 'movimentacoes' || !db || previewRows.length === 0) return 0;
+    const batchProdutoRows = detectedSheetBatches
+      .filter((b) => b.target === 'produtos')
+      .flatMap((b) => b.rows as Array<{ sku?: string; codigoBarras?: string; nome?: string; id?: string }>);
+
+    const allKnownProds = [...db.produtos, ...batchProdutoRows];
+    return (previewRows as NewMovimentacaoImportRow[]).filter((row) => {
+      const hasId = row.produtoId && allKnownProds.some((p) => p.id === row.produtoId);
+      if (hasId) return false;
+      const skuLow = row.produtoSku?.trim().toLowerCase();
+      if (skuLow && allKnownProds.some((p) => (p.sku ?? '').trim().toLowerCase() === skuLow)) {
+        return false;
+      }
+      const eanNorm = row.produtoEan?.replace(/\D/g, '').replace(/^0+/, '') ?? '';
+      if (
+        eanNorm.length >= 6 &&
+        allKnownProds.some((p) => (p.codigoBarras ?? '').replace(/\D/g, '').replace(/^0+/, '') === eanNorm)
+      ) {
+        return false;
+      }
+      const normName = row.produtoNome ? normalizeText(row.produtoNome) : '';
+      if (normName && allKnownProds.some((p) => normalizeText(p.nome ?? '') === normName)) {
+        return false;
+      }
+      return true;
+    }).length;
+  }, [target, db, previewRows, detectedSheetBatches]);
+
   const resetLoadedFile = () => {
+    setWorkbook(null);
+    setSelectedSheet('');
+    setCurrentSheet(null);
     setRawHeaders([]);
     setRawRecords([]);
     setColumnMap({});
     setFileName('');
+    setJsonParsed(null);
+    setJsonDbCandidate(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const applyLoadedRecords = (
+    rows: Record<string, unknown>[],
+    headers: string[],
+    effectiveTarget: ImportTarget
+  ) => {
+    const autoMap = detectImportColumnMap(headers, effectiveTarget);
+    setRawHeaders(headers);
+    setRawRecords(rows);
+    setColumnMap(autoMap);
+    return mapImportedRows(rows, effectiveTarget, autoMap);
   };
 
   const handleSelectTarget = (next: ImportTarget) => {
     onTargetChange(next);
+    if (workbook) {
+      const matchingSheetName = workbook.sheetNames.find((name) => {
+        const sheet = workbook.sheets[name];
+        return sheet && suggestImportTargetForSheet(name, sheet.headers) === next;
+      });
+      const sheetNameToUse = matchingSheetName || selectedSheet || workbook.sheetNames[0];
+      const sheetObj = workbook.sheets[sheetNameToUse];
+      if (sheetObj) {
+        setSelectedSheet(sheetNameToUse);
+        setCurrentSheet(sheetObj);
+        applyLoadedRecords(sheetObj.rows, sheetObj.headers, next);
+        return;
+      }
+    }
+    if (jsonParsed) {
+      const nextRows = extractJsonRecords(jsonParsed, next);
+      const nextHeaders = Array.from(
+        new Set(nextRows.flatMap((row) => (row && typeof row === 'object' ? Object.keys(row) : [])))
+      );
+      applyLoadedRecords(nextRows, nextHeaders, next);
+      return;
+    }
     resetLoadedFile();
+  };
+
+  const handleSelectSheet = (sheetName: string) => {
+    if (!workbook) return;
+    const sheetObj = workbook.sheets[sheetName];
+    if (!sheetObj) return;
+    setSelectedSheet(sheetName);
+    setCurrentSheet(sheetObj);
+
+    const suggested = suggestImportTargetForSheet(sheetName, sheetObj.headers);
+    const nextTarget = suggested ?? target;
+    if (nextTarget !== target) {
+      onTargetChange(nextTarget);
+    }
+    applyLoadedRecords(sheetObj.rows, sheetObj.headers, nextTarget);
+  };
+
+  const handleChangeHeaderRow = (headerRowIndex: number) => {
+    if (!workbook || !selectedSheet) return;
+    const reparsed = workbook.reparseSheet(selectedSheet, headerRowIndex);
+    workbook.sheets[selectedSheet] = reparsed;
+    setCurrentSheet(reparsed);
+    applyLoadedRecords(reparsed.rows, reparsed.headers, target);
   };
 
   const handleDownloadTemplate = () => {
     let rows: Record<string, unknown>[] = [];
+    let sheetLabel = 'Modelo';
     if (target === 'produtos') {
+      sheetLabel = 'Materiais';
       rows = [
         {
-          SKU: 'MAT-001',
+          SKU: 'EPI-001',
           CodigoBarras: '7891000001011',
           Nome: 'Capacete de Segurança Aba Frontal',
           Categoria: 'EPIs',
@@ -143,39 +351,67 @@ export function ImportacaoView({
           Minimo: 10,
           Preco: 28.5,
           Local: 'A2-P01',
+          Lote: 'LT-2026',
+          Validade: '31/12/2029',
+          CA: '31469',
+          ValidadeCA: '20/10/2028',
           DataCadastro: '15/03/2025',
         },
       ];
     } else if (target === 'colaboradores') {
+      sheetLabel = 'Colaboradores';
       rows = [
         {
           Matricula: '002050',
           Nome: 'João Pedro Ferreira',
           Setor: 'Manutenção',
           Cargo: 'Eletricista',
-          Contato: '(11) 99999-8888',
+          Contato: '(75) 99999-8888',
           Status: 'Ativo',
+          NumBotina: '41',
+          NumCalca: '44',
+          NumCamisa: 'G',
+          DataDemissao: '',
           DataCadastro: '10/01/2024',
         },
       ];
-    } else {
+    } else if (target === 'fornecedores') {
+      sheetLabel = 'Fornecedores';
       rows = [
         {
           CNPJ: '45.123.456/0001-88',
           Nome: 'Comercial Alpha Ferramentas Ltda',
           Categoria: 'Ferramentas',
           Contato: 'Fernanda',
-          Telefone: '(11) 3222-1100',
+          Telefone: '(75) 3222-1100',
           Email: 'vendas@alpha.com.br',
           Site: 'https://www.alpha.com.br',
           DataCadastro: '20/02/2024',
+        },
+      ];
+    } else {
+      sheetLabel = 'Movimentacoes';
+      rows = [
+        {
+          Data: '10/12/2026 09:34',
+          Tipo: 'Saída',
+          SKU: 'EPI-001',
+          Material: 'Capacete de Segurança Aba Frontal',
+          Quantidade: 1,
+          Matricula: '002050',
+          Colaborador: 'João Pedro Ferreira',
+          Fornecedor: '',
+          Motivo: 'ENTREGA',
+          CA: '31469',
+          ValidadeCA: '20/10/2028',
+          Obs: 'Ficha SESMT 2026',
         },
       ];
     }
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Modelo');
+    XLSX.utils.book_append_sheet(wb, ws, sheetLabel);
     XLSX.writeFile(wb, meta.filename);
     onNotify(`Planilha modelo ${meta.filename} baixada.`);
   };
@@ -193,35 +429,117 @@ export function ImportacaoView({
           return;
         }
 
-        let rawList: Record<string, unknown>[] = [];
         if (lower.endsWith('.json')) {
           const parsed = JSON.parse(String(result));
-          rawList = extractJsonRecords(parsed, target);
-        } else {
-          rawList = parseSpreadsheetBufferExact(result as ArrayBuffer, file.name);
-        }
+          setWorkbook(null);
+          setSelectedSheet('');
+          setCurrentSheet(null);
+          setJsonParsed(parsed);
 
-        if (!rawList.length) {
-          setRawHeaders([]);
-          setRawRecords([]);
-          setColumnMap({});
-          onNotify('Arquivo vazio ou sem linhas válidas.', 'error');
+          const normalizedDb = normalizeOriginalJsonDatabase(parsed);
+          setJsonDbCandidate(normalizedDb);
+
+          let effectiveTarget = target;
+          let rawList = extractJsonRecords(parsed, effectiveTarget);
+          if (!rawList.length && normalizedDb) {
+            const firstPopulated = (
+              ['produtos', 'colaboradores', 'fornecedores', 'movimentacoes'] as const
+            ).find((k) => extractJsonRecords(parsed, k).length > 0);
+            if (firstPopulated) {
+              effectiveTarget = firstPopulated;
+              onTargetChange(firstPopulated);
+              rawList = extractJsonRecords(parsed, firstPopulated);
+            }
+          }
+
+          if (!rawList.length && !normalizedDb) {
+            setRawHeaders([]);
+            setRawRecords([]);
+            setColumnMap({});
+            onNotify('Arquivo JSON vazio ou sem registros válidos.', 'error');
+            return;
+          }
+
+          const headers = Array.from(
+            new Set(rawList.flatMap((row) => (row && typeof row === 'object' ? Object.keys(row) : [])))
+          );
+          const mappedPreview = applyLoadedRecords(rawList, headers, effectiveTarget);
+
+          if (normalizedDb) {
+            const totalDbItems =
+              (normalizedDb.produtos?.length ?? 0) +
+              (normalizedDb.colaboradores?.length ?? 0) +
+              (normalizedDb.fornecedores?.length ?? 0) +
+              (normalizedDb.movimentacoes?.length ?? 0);
+            onNotify(
+              `Banco JSON original carregado (${totalDbItems} registros). Você pode restaurar tudo ou conferir aba por aba.`
+            );
+          } else if (!mappedPreview.length) {
+            onNotify(
+              'Arquivo carregado. Associe abaixo a coluna principal do banco de dados para liberar a importação.',
+              'info'
+            );
+          } else {
+            onNotify(
+              `${mappedPreview.length} registros lidos com valores originais preservados.`
+            );
+          }
           return;
         }
 
-        const headers = Array.from(
-          new Set(rawList.flatMap((row) => (row && typeof row === 'object' ? Object.keys(row) : [])))
+        setJsonParsed(null);
+        setJsonDbCandidate(null);
+        const wb = parseWorkbookBufferExact(result as ArrayBuffer, file.name);
+        if (!wb.sheetNames.length) {
+          resetLoadedFile();
+          onNotify('Nenhuma aba encontrada no arquivo.', 'error');
+          return;
+        }
+
+        // Choose sheet that matches current target if available; otherwise pick first non-empty sheet
+        const matchedSheetName = wb.sheetNames.find((name) => {
+          const s = wb.sheets[name];
+          return s && s.rows.length > 0 && suggestImportTargetForSheet(name, s.headers) === target;
+        });
+        const firstNonEmpty =
+          wb.sheetNames.find((name) => (wb.sheets[name]?.rows.length ?? 0) > 0) ??
+          wb.sheetNames[0];
+        const chosenName = matchedSheetName || firstNonEmpty;
+        const chosenSheet = wb.sheets[chosenName];
+
+        setWorkbook(wb);
+        setSelectedSheet(chosenName);
+        setCurrentSheet(chosenSheet);
+
+        if (!chosenSheet || !chosenSheet.rows.length) {
+          setRawHeaders([]);
+          setRawRecords([]);
+          setColumnMap({});
+          onNotify('Planilha vazia ou sem linhas de dados válidas.', 'error');
+          return;
+        }
+
+        let effectiveTarget = target;
+        const currentMap = detectImportColumnMap(chosenSheet.headers, target);
+        const suggested = suggestImportTargetForSheet(chosenName, chosenSheet.headers);
+        if (suggested && suggested !== target && Object.keys(currentMap).length <= 1) {
+          effectiveTarget = suggested;
+          onTargetChange(suggested);
+        }
+
+        const mappedPreview = applyLoadedRecords(
+          chosenSheet.rows,
+          chosenSheet.headers,
+          effectiveTarget
         );
-        const autoMap = detectImportColumnMap(headers, target);
-        const mappedPreview = mapImportedRows(rawList, target, autoMap);
 
-        setRawHeaders(headers);
-        setRawRecords(rawList);
-        setColumnMap(autoMap);
-
-        if (!mappedPreview.length) {
+        if (wb.sheetNames.length > 1) {
           onNotify(
-            'Arquivo carregado. Associe abaixo a coluna de Nome do banco de dados para liberar a importação.',
+            `Arquivo com ${wb.sheetNames.length} abas lido. Aba ativa: "${chosenName}" (${mappedPreview.length} registros).`
+          );
+        } else if (!mappedPreview.length) {
+          onNotify(
+            'Arquivo carregado. Verifique a linha de cabeçalho ou associe a coluna obrigatória abaixo.',
             'info'
           );
         } else {
@@ -230,9 +548,7 @@ export function ImportacaoView({
           );
         }
       } catch {
-        setRawHeaders([]);
-        setRawRecords([]);
-        setColumnMap({});
+        resetLoadedFile();
         onNotify(
           'Erro ao ler o arquivo. Verifique se é .xlsx, .xls, .csv ou .json válido.',
           'error'
@@ -267,12 +583,12 @@ export function ImportacaoView({
   };
 
   const missingKeyCount = useMemo(() => {
-    if (!previewRows.length) return 0;
+    if (!previewRows.length || target === 'movimentacoes') return 0;
     return previewRows.filter((row) => {
       const val = String((row as Record<string, unknown>)[meta.keyField] ?? '').trim();
       return val === '' || (meta.keyField === 'cnpj' && val === 'Não informado');
     }).length;
-  }, [previewRows, meta.keyField]);
+  }, [previewRows, meta.keyField, target]);
 
   const previewColumns = useMemo(() => {
     if (!previewRows.length) return [];
@@ -282,23 +598,27 @@ export function ImportacaoView({
     );
   }, [previewRows, fieldSpecs, columnMap]);
 
+  const hasMultiSheetBatches = detectedSheetBatches.length >= 2 && Boolean(onConfirmBatchImport);
+  const batchIncludesMovimentacoes = detectedSheetBatches.some((b) => b.target === 'movimentacoes');
+
   return (
     <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
       {/* Step 1 */}
       <div>
         <h2 className="font-display font-semibold text-base text-slate-900">
-          1. Escolha o tipo de cadastro
+          1. Escolha o tipo de cadastro ou histórico
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Importação fiel ao banco de dados interno: preserva matrículas (inclusive zeros à esquerda), códigos, datas e demais campos originais sem alterar nada.
+          Importação fiel ao banco de dados original: preserva matrículas (inclusive zeros à esquerda), CA, validades, medidas, datas/horas e atualizações parciais sem sobrescrever campos omitidos.
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
           {(
             [
               { id: 'produtos', icon: Package },
               { id: 'colaboradores', icon: Users },
               { id: 'fornecedores', icon: Truck },
+              { id: 'movimentacoes', icon: ArrowLeftRight },
             ] as const
           ).map(({ id, icon: Icon }) => {
             const active = target === id;
@@ -334,10 +654,10 @@ export function ImportacaoView({
       <div className="pt-5 border-t border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h3 className="font-display font-semibold text-sm text-slate-900">
-            2. Envie o arquivo do banco interno ou baixe a planilha modelo
+            2. Envie o arquivo do banco original (único ou multi-abas) ou baixe a planilha modelo
           </h3>
           <p className="text-xs text-slate-500 mt-1">
-            Colunas principais:{' '}
+            Colunas aceitas:{' '}
             <span className="font-mono text-slate-700">{meta.cols}</span>
           </p>
         </div>
@@ -371,7 +691,9 @@ export function ImportacaoView({
           Arraste seu arquivo aqui ou clique para selecionar
         </p>
         <p className="text-xs text-slate-500 mt-1 mb-4 font-mono">
-          {fileName ? `Arquivo carregado: ${fileName}` : 'Formatos: .xlsx, .xls, .csv, .json'}
+          {fileName
+            ? `Arquivo carregado: ${fileName}`
+            : 'Formatos: .xlsx (uma ou várias abas), .xls, .csv, .json'}
         </p>
 
         <input
@@ -391,8 +713,69 @@ export function ImportacaoView({
         </label>
       </div>
 
+      {/* Full JSON database banner */}
+      {jsonDbCandidate && onRestoreJsonDatabase && (
+        <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-blue-950">
+            <Database className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                Banco de dados JSON completo detectado
+              </p>
+              <p className="text-blue-800 mt-0.5">
+                Materiais: <strong className="font-mono">{jsonDbCandidate.produtos?.length ?? 0}</strong> · Colaboradores:{' '}
+                <strong className="font-mono">{jsonDbCandidate.colaboradores?.length ?? 0}</strong> · Fornecedores:{' '}
+                <strong className="font-mono">{jsonDbCandidate.fornecedores?.length ?? 0}</strong> · Movimentações:{' '}
+                <strong className="font-mono">{jsonDbCandidate.movimentacoes?.length ?? 0}</strong>
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onRestoreJsonDatabase(jsonDbCandidate);
+              resetLoadedFile();
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Importar banco JSON completo
+          </button>
+        </div>
+      )}
+
+      {/* Multi-sheet Excel batch banner */}
+      {hasMultiSheetBatches && (
+        <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-emerald-950">
+            <Layers className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">
+                Planilha multi-abas reconhecida ({detectedSheetBatches.length} abas do banco original)
+              </p>
+              <p className="text-emerald-800 mt-0.5">
+                {detectedSheetBatches
+                  .map((b) => `${b.sheetName} → ${TARGET_META[b.target].label} (${b.rows.length})`)
+                  .join(' · ')}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onConfirmBatchImport?.(detectedSheetBatches, upsert, { adjustStock });
+              resetLoadedFile();
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Importar todas as abas ({detectedSheetBatches.length})
+          </button>
+        </div>
+      )}
+
       {/* Step 3 Mapping & Preview */}
-      {rawRecords.length > 0 && (
+      {(rawRecords.length > 0 || (workbook && workbook.sheetNames.length > 0)) && (
         <div className="pt-5 border-t border-slate-200 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -403,58 +786,134 @@ export function ImportacaoView({
                 </span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Os valores abaixo são copiados exatamente como constam no arquivo original.
+                Os valores abaixo são mantidos exatamente como constam no banco original.
               </p>
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 select-none">
-              <input
-                type="checkbox"
-                checked={upsert}
-                onChange={(e) => setUpsert(e.target.checked)}
-                className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-              />
-              Atualizar registros já existentes (mesmo {meta.keyLabel})
-            </label>
+            <div className="flex flex-col sm:items-end gap-1.5">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 select-none">
+                <input
+                  type="checkbox"
+                  checked={upsert}
+                  onChange={(e) => setUpsert(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Atualizar registros já existentes (mesmo {meta.keyLabel})
+              </label>
+
+              {(target === 'movimentacoes' || batchIncludesMovimentacoes) && (
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 select-none">
+                  <input
+                    type="checkbox"
+                    checked={adjustStock}
+                    onChange={(e) => setAdjustStock(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  Ajustar saldo atual em estoque com as movimentações importadas
+                </label>
+              )}
+            </div>
           </div>
 
-          {/* Column mapping panel */}
-          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
-              <span>Correspondência das colunas do arquivo original ({rawHeaders.length} colunas detectadas)</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {fieldSpecs.map((spec) => (
-                <label key={spec.field} className="block space-y-1">
+          {/* Sheet & Header Row selectors */}
+          {workbook && (workbook.sheetNames.length > 1 || (currentSheet?.rowCandidates.length ?? 0) > 1) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+              {workbook.sheetNames.length > 1 && (
+                <label className="block space-y-1">
                   <span className="block text-[11px] font-medium text-slate-600">
-                    {spec.label}
-                    {spec.required ? ' *' : ''}
+                    Aba / Planilha do arquivo ({workbook.sheetNames.length} abas)
                   </span>
                   <select
-                    aria-label={`Coluna do arquivo para ${spec.label}`}
-                    value={columnMap[spec.field] ?? ''}
-                    onChange={(e) => handleColumnMapChange(spec.field, e.target.value)}
+                    aria-label="Selecionar aba da planilha"
+                    value={selectedSheet}
+                    onChange={(e) => handleSelectSheet(e.target.value)}
                     className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
-                    <option value="">— Não importar —</option>
-                    {rawHeaders.map((header) => (
-                      <option key={header} value={header}>
-                        {header}
+                    {workbook.sheetNames.map((name) => {
+                      const s = workbook.sheets[name];
+                      const suggested = s ? suggestImportTargetForSheet(name, s.headers) : null;
+                      return (
+                        <option key={name} value={name}>
+                          {name} ({s?.rows.length ?? 0} linhas{suggested ? ` · ${TARGET_META[suggested].label}` : ''})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              )}
+
+              {currentSheet && currentSheet.rowCandidates.length > 1 && (
+                <label className="block space-y-1">
+                  <span className="block text-[11px] font-medium text-slate-600">
+                    Linha dos cabeçalhos de coluna
+                  </span>
+                  <select
+                    aria-label="Selecionar linha do cabeçalho"
+                    value={currentSheet.headerRowIndex}
+                    onChange={(e) => handleChangeHeaderRow(Number(e.target.value))}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    {currentSheet.rowCandidates.map((cand) => (
+                      <option key={cand.rowIndex} value={cand.rowIndex}>
+                        Linha {cand.lineNumber}: {cand.preview}
                       </option>
                     ))}
                   </select>
                 </label>
-              ))}
+              )}
             </div>
-          </div>
+          )}
 
-          {previewRows.length === 0 && (
+          {/* Column mapping panel */}
+          {rawHeaders.length > 0 && (
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" />
+                <span>
+                  Correspondência das colunas do arquivo original ({rawHeaders.length} colunas detectadas)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {fieldSpecs.map((spec) => (
+                  <label key={spec.field} className="block space-y-1">
+                    <span className="block text-[11px] font-medium text-slate-600">
+                      {spec.label}
+                      {spec.required ? ' *' : ''}
+                    </span>
+                    <select
+                      aria-label={`Coluna do arquivo para ${spec.label}`}
+                      value={columnMap[spec.field] ?? ''}
+                      onChange={(e) => handleColumnMapChange(spec.field, e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      <option value="">— Não importar —</option>
+                      {rawHeaders.map((header) => (
+                        <option key={header} value={header}>
+                          {header}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {rawRecords.length > 0 && previewRows.length === 0 && (
             <div className="flex items-start gap-2.5 p-3.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
               <span>
-                Nenhum registro válido encontrado porque o campo obrigatório{' '}
-                <strong>{fieldSpecs.find((f) => f.field === 'nome')?.label ?? 'Nome'}</strong> não está associado a uma coluna preenchida. Selecione acima a coluna correspondente no seu arquivo.
+                {target === 'movimentacoes' ? (
+                  <>
+                    Nenhum registro válido encontrado porque não há coluna associada a{' '}
+                    <strong>Material / EPI / EPC</strong> (ou SKU / Código de Barras). Selecione acima a coluna correspondente.
+                  </>
+                ) : (
+                  <>
+                    Nenhum registro válido encontrado porque o campo obrigatório{' '}
+                    <strong>{fieldSpecs.find((f) => f.field === 'nome')?.label ?? 'Nome'}</strong> não está associado a uma coluna preenchida. Selecione acima a coluna correspondente no seu arquivo.
+                  </>
+                )}
               </span>
             </div>
           )}
@@ -465,6 +924,16 @@ export function ImportacaoView({
               <span>
                 Atenção: <strong>{missingKeyCount}</strong> registro(s) estão com{' '}
                 <strong>{meta.keyLabel}</strong> em branco. Se o seu banco de dados possui essa coluna com outro nome, selecione-a acima para manter o código original.
+              </span>
+            </div>
+          )}
+
+          {target === 'movimentacoes' && previewRows.length > 0 && movUnmatchedProductCount > 0 && (
+            <div className="flex items-start gap-2.5 p-3.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+              <span>
+                <strong>{movUnmatchedProductCount}</strong> movimentação(ões) citam materiais ainda não cadastrados no estoque atual e serão ignoradas se você gravar apenas esta aba. Importe a aba de{' '}
+                <strong>Materiais / Produtos</strong> antes (ou use <strong>Importar todas as abas</strong> acima).
               </span>
             </div>
           )}
@@ -487,7 +956,7 @@ export function ImportacaoView({
                       <tr key={idx} className="hover:bg-slate-50/70">
                         {previewColumns.map((spec) => {
                           const rawVal = (row as Record<string, unknown>)[spec.field];
-                          const text = rawVal === undefined || rawVal === null || rawVal === '' ? '-' : String(rawVal);
+                          const text = formatPreviewValue(spec.field, rawVal);
                           return (
                             <td
                               key={spec.field}
@@ -525,7 +994,7 @@ export function ImportacaoView({
               type="button"
               disabled={previewRows.length === 0}
               onClick={() => {
-                onConfirmImport(target, previewRows, upsert);
+                onConfirmImport(target, previewRows, upsert, { adjustStock });
                 resetLoadedFile();
               }}
               className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"

@@ -17,7 +17,7 @@ export type ColaboradorStatus = 'Ativo' | 'Inativo';
 
 export type TipoMovimentacao = 'Entrada' | 'Saída';
 
-export type ImportTarget = 'produtos' | 'colaboradores' | 'fornecedores';
+export type ImportTarget = 'produtos' | 'colaboradores' | 'fornecedores' | 'movimentacoes';
 
 export type EmprestimoStatus = 'Em aberto' | 'Devolvido';
 
@@ -188,4 +188,28 @@ export type ScanMatch =
 export type NewProdutoRow = Omit<Produto, 'id'> & { id?: string };
 export type NewColaboradorRow = Omit<Colaborador, 'id'> & { id?: string };
 export type NewFornecedorRow = Omit<Fornecedor, 'id'> & { id?: string };
-export type ImportedRow = NewProdutoRow | NewColaboradorRow | NewFornecedorRow;
+export interface NewMovimentacaoImportRow {
+  id?: string;
+  data: string;
+  tipo: TipoMovimentacao;
+  produtoId?: string;
+  produtoSku?: string;
+  produtoEan?: string;
+  produtoNome?: string;
+  quantidade: number;
+  colaboradorId?: string;
+  colaboradorMatricula?: string;
+  colaboradorNome?: string;
+  fornecedorId?: string;
+  fornecedorCnpj?: string;
+  fornecedorNome?: string;
+  motivo?: string;
+  ca?: string;
+  validadeCa?: string;
+  obs: string;
+}
+export type ImportedRow =
+  | NewProdutoRow
+  | NewColaboradorRow
+  | NewFornecedorRow
+  | NewMovimentacaoImportRow;

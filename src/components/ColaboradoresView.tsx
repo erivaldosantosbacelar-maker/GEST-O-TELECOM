@@ -248,7 +248,19 @@ export function ColaboradoresView({
                     {c.matricula}
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-900 whitespace-nowrap">
-                    {c.nome}
+                    <div>{c.nome}</div>
+                    {(c.numBotina || c.numCalca || c.numCamisa || c.dataDemissao) && (
+                      <div className="text-[11px] font-normal font-mono text-slate-500 mt-0.5">
+                        {[
+                          c.numBotina ? `Botina ${c.numBotina}` : '',
+                          c.numCalca ? `Calça ${c.numCalca}` : '',
+                          c.numCamisa ? `Camisa ${c.numCamisa}` : '',
+                          c.dataDemissao ? `Dem. ${formatDateOnly(c.dataDemissao)}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
                     {c.setor}

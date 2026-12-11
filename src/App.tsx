@@ -71,6 +71,7 @@ import {
   genId,
   isEmprestimoAtrasado,
   mergeImportedRows,
+  normalizeOriginalJsonDatabase,
   rollbackMovimentacao,
   triggerFileDownload,
   updateMovimentacao,
@@ -544,9 +545,10 @@ export default function App() {
   const handleConfirmImport = (
     target: ImportTarget,
     rows: ImportedRow[],
-    upsert: boolean
+    upsert: boolean,
+    options?: { adjustStock?: boolean }
   ) => {
-    const res = mergeImportedRows(db, target, rows, upsert);
+    const res = mergeImportedRows(db, target, rows, upsert, options);
     setDb({
       ...res.db,
       auditLog: appendAudit(
@@ -560,6 +562,63 @@ export default function App() {
     if (res.ignorados > 0) parts.push(`${res.ignorados} ignorados`);
     notify(`Importação concluída: ${parts.join(', ')}.`);
     handleNavigate(target);
+  };
+
+  const handleConfirmBatchImport = (
+    batches: Array<{ target: ImportTarget; sheetName: string; rows: ImportedRow[] }>,
+    upsert: boolean,
+    options?: { adjustStock?: boolean }
+  ) => {
+    const order: Record<ImportTarget, number> = {
+      produtos: 0,
+      colaboradores: 1,
+      fornecedores: 2,
+      movimentacoes: 3,
+    };
+    const sorted = [...batches].sort((a, b) => order[a.target] - order[b.target]);
+    let workingDb = db;
+    let totalIns = 0;
+    let totalAtu = 0;
+    let totalIgn = 0;
+    const summaryParts: string[] = [];
+
+    for (const batch of sorted) {
+      const res = mergeImportedRows(workingDb, batch.target, batch.rows, upsert, options);
+      workingDb = res.db;
+      totalIns += res.inseridos;
+      totalAtu += res.atualizados;
+      totalIgn += res.ignorados;
+      summaryParts.push(`${batch.sheetName}: +${res.inseridos}/~${res.atualizados}`);
+    }
+
+    setDb({
+      ...workingDb,
+      auditLog: appendAudit(
+        workingDb.auditLog ?? [],
+        'Importação multi-abas',
+        'Sistema',
+        summaryParts.join(' · ')
+      ),
+    });
+    const totals = [`${totalIns} novos`, `${totalAtu} atualizados`];
+    if (totalIgn > 0) totals.push(`${totalIgn} ignorados`);
+    notify(`Importação multi-abas concluída (${sorted.length} abas): ${totals.join(', ')}.`);
+    handleNavigate('dashboard');
+  };
+
+  const handleRestoreJsonDatabase = (dbData: Partial<WarehouseDB>) => {
+    const hydrated = hydrateWarehouseDB(dbData);
+    setDb({
+      ...hydrated,
+      auditLog: appendAudit(
+        hydrated.auditLog ?? [],
+        'Banco JSON importado',
+        'Sistema',
+        `Materiais: ${hydrated.produtos.length} · Colab.: ${hydrated.colaboradores.length} · Mov.: ${hydrated.movimentacoes.length}`
+      ),
+    });
+    notify('Banco de dados JSON original importado com sucesso.');
+    handleNavigate('dashboard');
   };
 
   const handleAddTag = (key: 'categorias' | 'setores', value: string) => {
@@ -697,12 +756,13 @@ export default function App() {
     const reader = new FileReader();
     reader.onload = (evt) => {
       try {
-        const parsed = JSON.parse(String(evt.target?.result ?? '')) as Partial<WarehouseDB>;
-        if (!Array.isArray(parsed.produtos) || !Array.isArray(parsed.colaboradores)) {
+        const parsed = JSON.parse(String(evt.target?.result ?? ''));
+        const normalized = normalizeOriginalJsonDatabase(parsed);
+        if (!normalized) {
           throw new Error('Formato inválido');
         }
-        setDb(hydrateWarehouseDB(parsed));
-        notify('Backup restaurado com sucesso.');
+        setDb(hydrateWarehouseDB(normalized));
+        notify('Backup / banco de dados JSON restaurado com sucesso.');
         handleNavigate('dashboard');
       } catch {
         notify('Arquivo de backup JSON inválido.', 'error');
@@ -926,8 +986,11 @@ export default function App() {
             {route === 'importacao' && (
               <ImportacaoView
                 target={importTarget}
+                db={db}
                 onTargetChange={setImportTarget}
                 onConfirmImport={handleConfirmImport}
+                onConfirmBatchImport={handleConfirmBatchImport}
+                onRestoreJsonDatabase={handleRestoreJsonDatabase}
                 onNotify={notify}
               />
             )}

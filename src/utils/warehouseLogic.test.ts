@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { createDefaultDB } from './seed';
-import { parseSpreadsheetBufferExact } from './spreadsheetReader';
+import {
+  parseSpreadsheetBufferExact,
+  parseWorkbookBufferExact,
+} from './spreadsheetReader';
 import {
   buildCameraConstraintCandidates,
   inferCameraFacing,
@@ -45,9 +48,13 @@ import {
   isValidEAN13,
   mapImportedRows,
   mergeImportedRows,
+  normalizeOriginalJsonDatabase,
+  parseFlexibleDateTimeToISO,
   parseNumberBR,
   resolveScannedCode,
   rollbackMovimentacao,
+  suggestImportTargetForSheet,
+  toDateTimeLocalInput,
   updateMovimentacao,
 } from './warehouseLogic';
 
@@ -472,7 +479,7 @@ test('exported CSVs round-trip cleanly through exact import without fabricating 
   const mappedProd = mapImportedRows(parsedProd, 'produtos');
   assert.equal(mappedProd.length, db.produtos.length);
   assert.equal((mappedProd[0] as { codigoBarras: string }).codigoBarras, db.produtos[0].codigoBarras);
-  assert.equal(mappedProd[0].dataCadastro, db.produtos[0].dataCadastro);
+  assert.equal((mappedProd[0] as { dataCadastro?: string }).dataCadastro, db.produtos[0].dataCadastro);
 
   // Never fabricates "1000" when Matricula is blank in file
   const blankMatRows = mapImportedRows([{ Nome: 'Visitante Externo', Setor: 'ADM' }], 'colaboradores');
@@ -798,6 +805,167 @@ test('FOR_001 collaborator sizing/demissão fields and movement motivo persist a
     assert.equal(epiRep[0].entries[0].motivo, 'ENTREGA');
   }
 });
+
+test('parseWorkbookBufferExact reads multi-sheet workbooks, auto-skips title banner rows, and preserves timestamps', () => {
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Banner title row + blank row before real headers
+  const wsMat: XLSX.WorkSheet = {
+    A1: { t: 's', v: 'RELATORIO DE MATERIAIS - R2T TELECOMUNICACOES' },
+    A3: { t: 's', v: 'SKU' },
+    B3: { t: 's', v: 'Material' },
+    C3: { t: 's', v: 'CA' },
+    D3: { t: 's', v: 'Validade CA' },
+    E3: { t: 's', v: 'Saldo' },
+    A4: { t: 's', v: 'BOT038' },
+    B4: { t: 's', v: 'BOTA DE COURO C/ ELASTICO 38' },
+    C4: { t: 's', v: '40512' },
+    D4: { t: 'n', v: 46950, z: 'dd/mm/yyyy' }, // 2028-07-16
+    E4: { t: 'n', v: 4 },
+    '!ref': 'A1:E4',
+  };
+  XLSX.utils.book_append_sheet(wb, wsMat, 'Materiais');
+
+  // Sheet 2: Movimentacoes with Excel date+time serial
+  const wsMov: XLSX.WorkSheet = {
+    A1: { t: 's', v: 'Data' },
+    B1: { t: 's', v: 'Tipo' },
+    C1: { t: 's', v: 'SKU' },
+    D1: { t: 's', v: 'Quantidade' },
+    E1: { t: 's', v: 'Matricula' },
+    F1: { t: 's', v: 'Motivo' },
+    A2: { t: 'n', v: 46366 + 9.5 / 24, z: 'dd/mm/yyyy hh:mm' }, // 2026-12-10 09:30
+    B2: { t: 's', v: 'Saída' },
+    C2: { t: 's', v: 'BOT038' },
+    D2: { t: 'n', v: 1 },
+    E2: { t: 'n', v: 42, z: '00000' },
+    F2: { t: 's', v: 'ENTREGA' },
+    '!ref': 'A1:F2',
+  };
+  XLSX.utils.book_append_sheet(wb, wsMov, 'Movimentacoes');
+
+  const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  const parsed = parseWorkbookBufferExact(out, 'banco_original.xlsx');
+
+  assert.deepEqual(parsed.sheetNames, ['Materiais', 'Movimentacoes']);
+  assert.equal(parsed.sheets.Materiais.headerRowIndex, 2);
+  assert.equal(parsed.sheets.Materiais.rows.length, 1);
+  assert.equal(parsed.sheets.Materiais.rows[0].SKU, 'BOT038');
+  assert.equal(parsed.sheets.Materiais.rows[0].CA, '40512');
+  assert.equal(suggestImportTargetForSheet('Materiais', parsed.sheets.Materiais.headers), 'produtos');
+
+  assert.equal(parsed.sheets.Movimentacoes.rows[0].Matricula, '00042');
+  assert.ok(parsed.sheets.Movimentacoes.rows[0].Data.includes('T09:30'));
+  assert.equal(
+    suggestImportTargetForSheet('Movimentacoes', parsed.sheets.Movimentacoes.headers),
+    'movimentacoes'
+  );
+});
+
+test('partial upsert preserves untouched DB fields and movimentacoes import respects adjustStock option', () => {
+  const now = Date.UTC(2026, 5, 10, 12, 0, 0);
+  const db = createDefaultDB(now);
+
+  // Partial update on EPI-001 with ONLY SKU, Nome, CA, ValidadeCA -> must NOT wipe estoque=45, preco=14.9, categoria='EPIs'
+  const partialRows = mapImportedRows(
+    [
+      {
+        SKU: 'EPI-001',
+        Nome: 'Luva de Proteção Nitrílica',
+        CA: '99123',
+        ValidadeCA: '31/12/2030',
+      },
+    ],
+    'produtos'
+  );
+  const partialMerged = mergeImportedRows(db, 'produtos', partialRows, true);
+  assert.equal(partialMerged.atualizados, 1);
+  const updatedProd = partialMerged.db.produtos.find((p) => p.sku === 'EPI-001');
+  assert.equal(updatedProd?.estoque, 45);
+  assert.equal(updatedProd?.preco, 14.9);
+  assert.equal(updatedProd?.categoria, 'EPIs');
+  assert.equal(updatedProd?.ca, '99123');
+  assert.equal(updatedProd?.validadeCa, '2030-12-31');
+
+  // Movement import with adjustStock = false preserves imported balance (45)
+  assert.equal(
+    toDateTimeLocalInput(parseFlexibleDateTimeToISO('10/12/2026 09:34')),
+    '2026-12-10T09:34'
+  );
+  const movRows = mapImportedRows(
+    [
+      {
+        Data: '10/12/2026 09:34',
+        Tipo: 'Saída',
+        SKU: 'EPI-001',
+        Material: 'Luva de Proteção Nitrílica',
+        Quantidade: '2',
+        Matricula: '001042', // tests zero-stripped match against '1042'
+        Motivo: 'ENTREGA',
+        Obs: 'Carga inicial DB original',
+      },
+    ],
+    'movimentacoes'
+  );
+  const movNoAdjust = mergeImportedRows(partialMerged.db, 'movimentacoes', movRows, true, {
+    adjustStock: false,
+  });
+  assert.equal(movNoAdjust.inseridos, 1);
+  assert.equal(movNoAdjust.db.produtos.find((p) => p.sku === 'EPI-001')?.estoque, 45);
+  const createdMov = movNoAdjust.db.movimentacoes[movNoAdjust.db.movimentacoes.length - 1];
+  assert.equal(createdMov.colaboradorId, 'C001');
+  assert.equal(createdMov.motivo, 'ENTREGA');
+
+  // With adjustStock = true, stock decreases by 2 (45 -> 43)
+  const movWithAdjust = mergeImportedRows(partialMerged.db, 'movimentacoes', movRows, true, {
+    adjustStock: true,
+  });
+  assert.equal(movWithAdjust.db.produtos.find((p) => p.sku === 'EPI-001')?.estoque, 43);
+});
+
+test('normalizeOriginalJsonDatabase maps Portuguese external JSON exports faithfully', () => {
+  const externalDump = {
+    materiais: [
+      {
+        codigo: 'EPI-900',
+        descricao: 'Óculos de Proteção Incolor',
+        saldo: 12,
+        ca: '11223',
+        validade_ca: '2029-05-01',
+      },
+    ],
+    funcionarios: [
+      {
+        matricula: '00525745',
+        nome_completo: 'BRUNO HENRIQUE CARVALHO DOS SANTOS',
+        cargo: 'ELETRICISTA',
+        botina: '40',
+      },
+    ],
+    entregas: [
+      {
+        data: '10/12/2026 09:34',
+        tipo: 'Saída',
+        sku: 'EPI-900',
+        qtd: 1,
+        matricula: '00525745',
+        motivo: 'ENTREGA',
+      },
+    ],
+  };
+
+  const normalized = normalizeOriginalJsonDatabase(externalDump);
+  assert.ok(normalized);
+  assert.equal(normalized.produtos?.length, 1);
+  assert.equal(normalized.produtos?.[0].sku, 'EPI-900');
+  assert.equal(normalized.produtos?.[0].ca, '11223');
+  assert.equal(normalized.colaboradores?.length, 1);
+  assert.equal(normalized.colaboradores?.[0].matricula, '00525745');
+  assert.equal(normalized.colaboradores?.[0].numBotina, '40');
+  assert.equal(normalized.movimentacoes?.length, 1);
+  assert.equal(normalized.movimentacoes?.[0].colaboradorId, normalized.colaboradores?.[0].id);
+});
+
 
 
 

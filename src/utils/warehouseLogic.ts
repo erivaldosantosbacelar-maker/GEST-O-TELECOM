@@ -14,6 +14,7 @@ import type {
   MovimentacoesFilter,
   NewColaboradorRow,
   NewFornecedorRow,
+  NewMovimentacaoImportRow,
   NewProdutoRow,
   Produto,
   ProdutosFilter,
@@ -158,6 +159,58 @@ export function parseFlexibleDateToISO(raw: string): string {
 
   const d = new Date(s);
   if (!Number.isNaN(d.getTime())) return toLocalDateStr(d.toISOString());
+  return '';
+}
+
+export function parseFlexibleDateTimeToISO(raw: string): string {
+  const s = raw.trim();
+  if (!s) return '';
+
+  if (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+
+  const isoTime = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?/.exec(s);
+  if (isoTime) {
+    const dt = new Date(
+      Number(isoTime[1]),
+      Number(isoTime[2]) - 1,
+      Number(isoTime[3]),
+      Number(isoTime[4]),
+      Number(isoTime[5]),
+      Number(isoTime[6] ?? '0')
+    );
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+
+  const brTime = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(s);
+  if (brTime) {
+    const dt = new Date(
+      Number(brTime[3]),
+      Number(brTime[2]) - 1,
+      Number(brTime[1]),
+      Number(brTime[4]),
+      Number(brTime[5]),
+      Number(brTime[6] ?? '0')
+    );
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+  }
+
+  if (/^\d{5}\.\d+$/.test(s)) {
+    const serial = Number(s);
+    if (serial >= 20000 && serial <= 80000) {
+      const utcMs = Math.round((serial - 25569) * 86400000);
+      const d = new Date(utcMs);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+
+  const dateOnly = parseFlexibleDateToISO(s);
+  if (dateOnly) {
+    const [y, m, d] = dateOnly.split('-').map(Number);
+    return new Date(y, m - 1, d, 12, 0, 0).toISOString();
+  }
   return '';
 }
 
@@ -1557,12 +1610,20 @@ export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
     {
       field: 'ca',
       label: 'CA (EPI / EPC)',
-      aliases: ['ca', 'nrca', 'numca', 'numeroca', 'codigoca', 'certificadoaprovacao'],
+      aliases: ['ca', 'nrca', 'numca', 'numeroca', 'codigoca', 'certificadoaprovacao', 'certificado'],
     },
     {
       field: 'validadeCa',
       label: 'Validade do CA',
-      aliases: ['validadeca', 'validadedoca', 'vencimentoca', 'dtvalidadeca', 'datavalidadeca'],
+      aliases: [
+        'validadeca',
+        'validadedoca',
+        'vencimentoca',
+        'vencimentodoca',
+        'dtvalidadeca',
+        'datavalidadeca',
+        'previsaoca',
+      ],
     },
     {
       field: 'dataCadastro',
@@ -1664,22 +1725,50 @@ export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
     {
       field: 'numBotina',
       label: 'Nº. Botina',
-      aliases: ['numbotina', 'nrbotina', 'nbotina', 'nobotina', 'botina', 'calcado', 'numerobotina'],
+      aliases: [
+        'numbotina',
+        'nrbotina',
+        'nbotina',
+        'nobotina',
+        'botina',
+        'calcado',
+        'numerobotina',
+        'tamanhobotina',
+        'tambotina',
+      ],
     },
     {
       field: 'numCalca',
       label: 'Nº. Calça',
-      aliases: ['numcalca', 'nrcalca', 'ncalca', 'nocalca', 'calca', 'numerocalca'],
+      aliases: [
+        'numcalca',
+        'nrcalca',
+        'ncalca',
+        'nocalca',
+        'calca',
+        'numerocalca',
+        'tamanhocalca',
+        'tamcalca',
+      ],
     },
     {
       field: 'numCamisa',
       label: 'Nº. Camisa',
-      aliases: ['numcamisa', 'nrcamisa', 'ncamisa', 'nocamisa', 'camisa', 'numerocamisa'],
+      aliases: [
+        'numcamisa',
+        'nrcamisa',
+        'ncamisa',
+        'nocamisa',
+        'camisa',
+        'numerocamisa',
+        'tamanhocamisa',
+        'tamcamisa',
+      ],
     },
     {
       field: 'dataDemissao',
       label: 'Data Demissão',
-      aliases: ['datademissao', 'demissao', 'dtdemissao', 'datadesligamento'],
+      aliases: ['datademissao', 'demissao', 'dtdemissao', 'datadesligamento', 'desligamento'],
     },
     {
       field: 'id',
@@ -1742,6 +1831,124 @@ export const IMPORT_FIELD_SPECS: Record<ImportTarget, ImportFieldSpec[]> = {
       field: 'id',
       label: 'ID interno (opcional)',
       aliases: ['id', 'idfornecedor', 'uuid'],
+    },
+  ],
+  movimentacoes: [
+    {
+      field: 'data',
+      label: 'Data / Hora',
+      aliases: [
+        'data',
+        'datahora',
+        'datamovimentacao',
+        'dtmovimentacao',
+        'dataentrega',
+        'dataretirada',
+        'dtentrega',
+        'emissao',
+        'criadoem',
+      ],
+    },
+    {
+      field: 'tipo',
+      label: 'Tipo (Entrada / Saída)',
+      aliases: ['tipo', 'tipomovimentacao', 'movimento', 'operacao', 'natureza'],
+    },
+    {
+      field: 'produtoSku',
+      label: 'SKU / Cód. Material',
+      aliases: ['sku', 'codmaterial', 'codproduto', 'codigomaterial', 'codigoproduto', 'codigo', 'cod'],
+    },
+    {
+      field: 'produtoEan',
+      label: 'EAN / Cód. Barras',
+      aliases: ['codigobarras', 'codigodebarras', 'ean', 'ean13', 'gtin', 'barcode'],
+    },
+    {
+      field: 'produtoNome',
+      label: 'Material / EPI / EPC',
+      required: true,
+      aliases: [
+        'material',
+        'produto',
+        'nomematerial',
+        'nomeproduto',
+        'descricaomaterial',
+        'descricao',
+        'epifornecido',
+        'epcfornecido',
+        'epi',
+        'epc',
+        'item',
+        'nome',
+      ],
+    },
+    {
+      field: 'quantidade',
+      label: 'Quantidade',
+      aliases: ['quantidade', 'qtd', 'qtde', 'qt', 'quant'],
+    },
+    {
+      field: 'colaboradorMatricula',
+      label: 'Matrícula Colaborador',
+      aliases: [
+        'matricula',
+        'nrmatricula',
+        'nummatricula',
+        'matriculacolaborador',
+        'codcolaborador',
+        'codigocolaborador',
+        'mat',
+        'chapa',
+      ],
+    },
+    {
+      field: 'colaboradorNome',
+      label: 'Colaborador / Recebedor',
+      aliases: [
+        'colaborador',
+        'funcionario',
+        'nomecolaborador',
+        'nomefuncionario',
+        'destinatario',
+        'recebedor',
+        'solicitante',
+      ],
+    },
+    {
+      field: 'fornecedorCnpj',
+      label: 'CNPJ Fornecedor',
+      aliases: ['cnpjfornecedor', 'cnpj'],
+    },
+    {
+      field: 'fornecedorNome',
+      label: 'Fornecedor',
+      aliases: ['fornecedor', 'nomefornecedor', 'razaosocial'],
+    },
+    {
+      field: 'motivo',
+      label: 'Motivo (FOR_001)',
+      aliases: ['motivo', 'codigomotivo', 'justificativa', 'ocorrencia'],
+    },
+    {
+      field: 'ca',
+      label: 'CA (opcional)',
+      aliases: ['ca', 'nrca', 'numca', 'numeroca', 'codigoca'],
+    },
+    {
+      field: 'validadeCa',
+      label: 'Validade do CA (opcional)',
+      aliases: ['validadeca', 'validadedoca', 'vencimentoca', 'dtvalidadeca'],
+    },
+    {
+      field: 'obs',
+      label: 'Observação / OS / NF',
+      aliases: ['obs', 'observacao', 'observacoes', 'historico', 'nota', 'nf', 'notafiscal', 'os', 'detalhe'],
+    },
+    {
+      field: 'id',
+      label: 'ID interno (opcional)',
+      aliases: ['id', 'idmovimentacao', 'uuid'],
     },
   ],
 };
@@ -1847,6 +2054,38 @@ function mapImportedStatus(rawValue: string): 'Ativo' | 'Inativo' {
   return 'Ativo';
 }
 
+const IMPORTED_PRESENT_FIELDS = Symbol('importedPresentFields');
+
+type TrackedImportRow<T> = T & { [IMPORTED_PRESENT_FIELDS]?: Set<string> };
+
+function attachPresentFields<T extends object>(item: T, fields: Set<string>): T {
+  Object.defineProperty(item, IMPORTED_PRESENT_FIELDS, {
+    value: fields,
+    enumerable: false,
+    configurable: true,
+  });
+  return item;
+}
+
+function getPresentFields(item: object): Set<string> | undefined {
+  return (item as TrackedImportRow<object>)[IMPORTED_PRESENT_FIELDS];
+}
+
+function mapImportedMovimentacaoTipo(rawValue: string): TipoMovimentacao {
+  const norm = normalizeText(rawValue);
+  if (
+    norm === 'entrada' ||
+    norm === 'compra' ||
+    norm === 'devolucao' ||
+    norm === 'estorno' ||
+    norm === 'e' ||
+    norm === 'in'
+  ) {
+    return 'Entrada';
+  }
+  return 'Saída';
+}
+
 export function mapImportedRows(
   rawList: Record<string, unknown>[],
   target: ImportTarget,
@@ -1877,8 +2116,25 @@ export function mapImportedRows(
       norm[normalizeKey(k)] = row[k];
     });
 
-    const getField = (field: string, fallback = '') =>
-      readMappedCell(row, norm, detectedMap[field], specs[field] ?? [], fallback);
+    const presentFields = new Set<string>();
+    const hasMappedCell = (field: string): boolean => {
+      const colName = detectedMap[field];
+      if (colName !== undefined) {
+        if (!colName) return false;
+        const v = row[colName];
+        return v !== undefined && v !== null && String(v).trim() !== '';
+      }
+      for (const alias of specs[field] ?? []) {
+        const v = norm[alias];
+        if (v !== undefined && v !== null && String(v).trim() !== '') return true;
+      }
+      return false;
+    };
+
+    const getField = (field: string, fallback = '') => {
+      if (hasMappedCell(field)) presentFields.add(field);
+      return readMappedCell(row, norm, detectedMap[field], specs[field] ?? [], fallback);
+    };
 
     if (target === 'produtos') {
       const nome = getField('nome');
@@ -1908,7 +2164,7 @@ export function mapImportedRows(
         ...(rawValCa ? { validadeCa: parseFlexibleDateToISO(rawValCa) } : {}),
         dataCadastro: parseFlexibleDateToISO(rawCad),
       };
-      mapped.push(item);
+      mapped.push(attachPresentFields(item, presentFields));
     } else if (target === 'colaboradores') {
       const nome = getField('nome');
       if (!nome) return;
@@ -1933,7 +2189,7 @@ export function mapImportedRows(
         ...(rawCamisa ? { numCamisa: rawCamisa } : {}),
         ...(rawDemissao ? { dataDemissao: parseFlexibleDateToISO(rawDemissao) } : {}),
       };
-      mapped.push(item);
+      mapped.push(attachPresentFields(item, presentFields));
     } else if (target === 'fornecedores') {
       const nome = getField('nome');
       if (!nome) return;
@@ -1951,18 +2207,85 @@ export function mapImportedRows(
         ...(rawSite ? { site: rawSite } : {}),
         dataCadastro: parseFlexibleDateToISO(rawCad),
       };
-      mapped.push(item);
+      mapped.push(attachPresentFields(item, presentFields));
+    } else if (target === 'movimentacoes') {
+      const produtoSku = getField('produtoSku');
+      const produtoEan = getField('produtoEan');
+      const produtoNome = getField('produtoNome');
+      const produtoIdDirect =
+        typeof row.produtoId === 'string' ? row.produtoId.trim() : '';
+      if (!produtoNome && !produtoSku && !produtoEan && !produtoIdDirect) return;
+
+      const rawId = getField('id');
+      const rawData = getField('data');
+      const rawTipo = getField('tipo', 'Saída');
+      const rawQtd = getField('quantidade', '1');
+      const rawColabMat = getField('colaboradorMatricula');
+      const rawColabNome = getField('colaboradorNome');
+      const colabIdDirect =
+        typeof row.colaboradorId === 'string' ? row.colaboradorId.trim() : '';
+      const rawFornCnpj = getField('fornecedorCnpj');
+      const rawFornNome = getField('fornecedorNome');
+      const fornIdDirect =
+        typeof row.fornecedorId === 'string' ? row.fornecedorId.trim() : '';
+      const rawMotivo = getField('motivo');
+      const rawCa = getField('ca');
+      const rawValCa = getField('validadeCa');
+      const rawObs = getField('obs');
+
+      const qtdNum = parseNumberBR(rawQtd, 1);
+      const item: NewMovimentacaoImportRow = {
+        ...(rawId ? { id: rawId } : {}),
+        data: parseFlexibleDateTimeToISO(rawData) || new Date().toISOString(),
+        tipo: mapImportedMovimentacaoTipo(rawTipo),
+        ...(produtoIdDirect ? { produtoId: produtoIdDirect } : {}),
+        ...(produtoSku ? { produtoSku } : {}),
+        ...(produtoEan ? { produtoEan } : {}),
+        ...(produtoNome ? { produtoNome } : {}),
+        quantidade: qtdNum > 0 ? qtdNum : 1,
+        ...(colabIdDirect ? { colaboradorId: colabIdDirect } : {}),
+        ...(rawColabMat ? { colaboradorMatricula: rawColabMat } : {}),
+        ...(rawColabNome ? { colaboradorNome: rawColabNome } : {}),
+        ...(fornIdDirect ? { fornecedorId: fornIdDirect } : {}),
+        ...(rawFornCnpj ? { fornecedorCnpj: rawFornCnpj } : {}),
+        ...(rawFornNome ? { fornecedorNome: rawFornNome } : {}),
+        ...(rawMotivo ? { motivo: rawMotivo } : {}),
+        ...(rawCa ? { ca: rawCa } : {}),
+        ...(rawValCa ? { validadeCa: parseFlexibleDateToISO(rawValCa) } : {}),
+        obs: rawObs,
+      };
+      mapped.push(attachPresentFields(item, presentFields));
     }
   });
 
   return mapped;
 }
 
+function buildPartialUpdate<T extends object>(
+  existing: T,
+  incoming: Partial<T>,
+  present: Set<string> | undefined
+): Partial<T> {
+  if (!present) return incoming;
+  const patch: Record<string, unknown> = {};
+  for (const key of Object.keys(incoming) as Array<keyof T & string>) {
+    if (key === 'id') continue;
+    if (present.has(key)) {
+      const val = incoming[key];
+      if (val !== undefined) patch[key] = val;
+    } else if (existing[key] === undefined) {
+      patch[key] = incoming[key];
+    }
+  }
+  return patch as Partial<T>;
+}
+
 export function mergeImportedRows(
   db: WarehouseDB,
   target: ImportTarget,
   rows: ImportedRow[],
-  upsert: boolean
+  upsert: boolean,
+  opts?: { adjustStock?: boolean }
 ): { db: WarehouseDB; inseridos: number; atualizados: number; ignorados: number } {
   let inseridos = 0;
   let atualizados = 0;
@@ -1974,7 +2297,8 @@ export function mergeImportedRows(
   if (target === 'produtos') {
     const produtos = [...db.produtos];
     (rows as NewProdutoRow[]).forEach((item) => {
-      if (item.categoria && !categorias.includes(item.categoria)) {
+      const present = getPresentFields(item);
+      if (item.categoria && (!present || present.has('categoria')) && !categorias.includes(item.categoria)) {
         categorias.push(item.categoria);
       }
       const cleanSku = item.sku.trim().toLowerCase();
@@ -1985,11 +2309,15 @@ export function mergeImportedRows(
       );
       if (existingIdx >= 0) {
         if (upsert) {
+          const patch = buildPartialUpdate(produtos[existingIdx], item, present);
           produtos[existingIdx] = {
             ...produtos[existingIdx],
-            ...item,
+            ...patch,
             id: item.id || produtos[existingIdx].id,
-            dataCadastro: item.dataCadastro || produtos[existingIdx].dataCadastro,
+            dataCadastro:
+              (present?.has('dataCadastro') ? item.dataCadastro : undefined) ||
+              item.dataCadastro ||
+              produtos[existingIdx].dataCadastro,
           };
           atualizados++;
         } else {
@@ -2011,7 +2339,8 @@ export function mergeImportedRows(
   if (target === 'colaboradores') {
     const colaboradores = [...db.colaboradores];
     (rows as NewColaboradorRow[]).forEach((item) => {
-      if (item.setor && !setores.includes(item.setor)) {
+      const present = getPresentFields(item);
+      if (item.setor && (!present || present.has('setor')) && !setores.includes(item.setor)) {
         setores.push(item.setor);
       }
       const cleanMat = item.matricula.trim().toLowerCase();
@@ -2022,11 +2351,15 @@ export function mergeImportedRows(
       );
       if (existingIdx >= 0) {
         if (upsert) {
+          const patch = buildPartialUpdate(colaboradores[existingIdx], item, present);
           colaboradores[existingIdx] = {
             ...colaboradores[existingIdx],
-            ...item,
+            ...patch,
             id: item.id || colaboradores[existingIdx].id,
-            dataCadastro: item.dataCadastro || colaboradores[existingIdx].dataCadastro,
+            dataCadastro:
+              (present?.has('dataCadastro') ? item.dataCadastro : undefined) ||
+              item.dataCadastro ||
+              colaboradores[existingIdx].dataCadastro,
           };
           atualizados++;
         } else {
@@ -2045,41 +2378,327 @@ export function mergeImportedRows(
     };
   }
 
-  const fornecedores = [...db.fornecedores];
-  (rows as NewFornecedorRow[]).forEach((item) => {
-    if (item.categoria && !categorias.includes(item.categoria)) {
-      categorias.push(item.categoria);
+  if (target === 'fornecedores') {
+    const fornecedores = [...db.fornecedores];
+    (rows as NewFornecedorRow[]).forEach((item) => {
+      const present = getPresentFields(item);
+      if (item.categoria && (!present || present.has('categoria')) && !categorias.includes(item.categoria)) {
+        categorias.push(item.categoria);
+      }
+      const cleanCnpj = item.cnpj.replace(/\D/g, '');
+      const existingIdx = fornecedores.findIndex(
+        (f) =>
+          (item.id && f.id === item.id) ||
+          (cleanCnpj !== '' && f.cnpj.replace(/\D/g, '') === cleanCnpj)
+      );
+      if (existingIdx >= 0) {
+        if (upsert) {
+          const patch = buildPartialUpdate(fornecedores[existingIdx], item, present);
+          fornecedores[existingIdx] = {
+            ...fornecedores[existingIdx],
+            ...patch,
+            id: item.id || fornecedores[existingIdx].id,
+            dataCadastro:
+              (present?.has('dataCadastro') ? item.dataCadastro : undefined) ||
+              item.dataCadastro ||
+              fornecedores[existingIdx].dataCadastro,
+          };
+          atualizados++;
+        } else {
+          ignorados++;
+        }
+      } else {
+        fornecedores.push({ ...item, id: item.id || genId('F') });
+        inseridos++;
+      }
+    });
+
+    return {
+      db: { ...db, fornecedores, categorias },
+      inseridos,
+      atualizados,
+      ignorados,
+    };
+  }
+
+  // target === 'movimentacoes'
+  const produtos = [...db.produtos];
+  const movimentacoes = [...db.movimentacoes];
+  const adjustStock = Boolean(opts?.adjustStock);
+
+  const findProdutoIdx = (row: NewMovimentacaoImportRow): number => {
+    if (row.produtoId) {
+      const byId = produtos.findIndex((p) => p.id === row.produtoId);
+      if (byId >= 0) return byId;
     }
-    const cleanCnpj = item.cnpj.replace(/\D/g, '');
-    const existingIdx = fornecedores.findIndex(
-      (f) =>
-        (item.id && f.id === item.id) ||
-        (cleanCnpj !== '' && f.cnpj.replace(/\D/g, '') === cleanCnpj)
-    );
+    if (row.produtoSku) {
+      const skuLow = row.produtoSku.trim().toLowerCase();
+      const bySku = produtos.findIndex((p) => p.sku.trim().toLowerCase() === skuLow);
+      if (bySku >= 0) return bySku;
+    }
+    if (row.produtoEan) {
+      const eanNorm = row.produtoEan.replace(/\D/g, '').replace(/^0+/, '');
+      const byEan = produtos.findIndex((p) => {
+        const bar = (p.codigoBarras ?? '').trim();
+        return (
+          bar === row.produtoEan?.trim() ||
+          (eanNorm.length >= 6 && bar.replace(/\D/g, '').replace(/^0+/, '') === eanNorm)
+        );
+      });
+      if (byEan >= 0) return byEan;
+    }
+    if (row.produtoNome) {
+      const normName = normalizeText(row.produtoNome);
+      const byName = produtos.findIndex((p) => normalizeText(p.nome) === normName);
+      if (byName >= 0) return byName;
+    }
+    return -1;
+  };
+
+  const findColaboradorId = (row: NewMovimentacaoImportRow): string => {
+    if (row.colaboradorId && db.colaboradores.some((c) => c.id === row.colaboradorId)) {
+      return row.colaboradorId;
+    }
+    if (row.colaboradorMatricula) {
+      const matTrim = row.colaboradorMatricula.trim().toLowerCase();
+      const exact = db.colaboradores.find((c) => c.matricula.trim().toLowerCase() === matTrim);
+      if (exact) return exact.id;
+      const matNoZero = matTrim.replace(/^0+/, '');
+      if (matNoZero) {
+        const noZeroHit = db.colaboradores.find(
+          (c) => c.matricula.trim().toLowerCase().replace(/^0+/, '') === matNoZero
+        );
+        if (noZeroHit) return noZeroHit.id;
+      }
+    }
+    if (row.colaboradorNome) {
+      const normName = normalizeText(row.colaboradorNome);
+      const byName = db.colaboradores.find((c) => normalizeText(c.nome) === normName);
+      if (byName) return byName.id;
+    }
+    return '';
+  };
+
+  const findFornecedorId = (row: NewMovimentacaoImportRow): string => {
+    if (row.fornecedorId && db.fornecedores.some((f) => f.id === row.fornecedorId)) {
+      return row.fornecedorId;
+    }
+    if (row.fornecedorCnpj) {
+      const clean = row.fornecedorCnpj.replace(/\D/g, '');
+      const byCnpj = db.fornecedores.find((f) => f.cnpj.replace(/\D/g, '') === clean);
+      if (byCnpj) return byCnpj.id;
+    }
+    if (row.fornecedorNome) {
+      const normName = normalizeText(row.fornecedorNome);
+      const byName = db.fornecedores.find((f) => normalizeText(f.nome) === normName);
+      if (byName) return byName.id;
+    }
+    return '';
+  };
+
+  (rows as NewMovimentacaoImportRow[]).forEach((row) => {
+    const prodIdx = findProdutoIdx(row);
+    if (prodIdx < 0) {
+      ignorados++;
+      return;
+    }
+    const prod = produtos[prodIdx];
+    const colabId = findColaboradorId(row);
+    const fornId = row.tipo === 'Entrada' ? findFornecedorId(row) : '';
+
+    // Enrich product CA / Validade CA if imported movement carries them and product lacks them
+    if ((row.ca && !prod.ca) || (row.validadeCa && !prod.validadeCa)) {
+      produtos[prodIdx] = {
+        ...prod,
+        ...(row.ca && !prod.ca ? { ca: row.ca } : {}),
+        ...(row.validadeCa && !prod.validadeCa ? { validadeCa: row.validadeCa } : {}),
+      };
+    }
+
+    const existingIdx = row.id ? movimentacoes.findIndex((m) => m.id === row.id) : -1;
+    const movRecord: Movimentacao = {
+      id: row.id || genId('M'),
+      data: row.data || new Date().toISOString(),
+      tipo: row.tipo,
+      produtoId: prod.id,
+      quantidade: Number(row.quantidade || 1),
+      colaboradorId: colabId,
+      fornecedorId: fornId,
+      obs: row.obs || '',
+      ...(row.motivo ? { motivo: row.motivo } : {}),
+    };
+
     if (existingIdx >= 0) {
       if (upsert) {
-        fornecedores[existingIdx] = {
-          ...fornecedores[existingIdx],
-          ...item,
-          id: item.id || fornecedores[existingIdx].id,
-          dataCadastro: item.dataCadastro || fornecedores[existingIdx].dataCadastro,
-        };
+        movimentacoes[existingIdx] = movRecord;
         atualizados++;
       } else {
         ignorados++;
       }
-    } else {
-      fornecedores.push({ ...item, id: item.id || genId('F') });
-      inseridos++;
+      return;
     }
+
+    movimentacoes.push(movRecord);
+    if (adjustStock) {
+      const delta = row.tipo === 'Entrada' ? movRecord.quantidade : -movRecord.quantidade;
+      const nextEst = Math.max(0, Math.round((Number(produtos[prodIdx].estoque) + delta) * 1000) / 1000);
+      produtos[prodIdx] = { ...produtos[prodIdx], estoque: nextEst };
+    }
+    inseridos++;
   });
 
   return {
-    db: { ...db, fornecedores, categorias },
+    db: { ...db, produtos, movimentacoes },
     inseridos,
     atualizados,
     ignorados,
   };
+}
+
+export function suggestImportTargetForSheet(
+  sheetName: string,
+  headers: string[]
+): ImportTarget | null {
+  const s = normalizeText(sheetName);
+  if (s.includes('mov') || s.includes('saida') || s.includes('entrada') || s.includes('historico') || s.includes('entrega')) {
+    return 'movimentacoes';
+  }
+  if (s.includes('colab') || s.includes('func') || s.includes('equipe') || s.includes('empregad')) {
+    return 'colaboradores';
+  }
+  if (s.includes('fornec') || s.includes('parceir')) {
+    return 'fornecedores';
+  }
+  if (s.includes('prod') || s.includes('materi') || s.includes('estoq') || s.includes('epi') || s.includes('epc')) {
+    return 'produtos';
+  }
+
+  const normHeaders = new Set(headers.map((h) => normalizeKey(h)));
+  const hasMovColab =
+    normHeaders.has('colaborador') ||
+    normHeaders.has('nomecolaborador') ||
+    normHeaders.has('funcionario') ||
+    normHeaders.has('nomefuncionario') ||
+    normHeaders.has('recebedor') ||
+    normHeaders.has('matricula') ||
+    normHeaders.has('nrmatricula');
+  const hasMovItem =
+    normHeaders.has('quantidade') ||
+    normHeaders.has('qtd') ||
+    normHeaders.has('qtde') ||
+    normHeaders.has('epifornecido') ||
+    normHeaders.has('dataentrega') ||
+    normHeaders.has('datamovimentacao');
+
+  if (hasMovItem && (hasMovColab || normHeaders.has('tipo'))) {
+    return 'movimentacoes';
+  }
+  if (
+    (normHeaders.has('matricula') || normHeaders.has('nrmatricula')) &&
+    (normHeaders.has('cargo') || normHeaders.has('setor') || normHeaders.has('nbotina') || normHeaders.has('numbotina')) &&
+    !normHeaders.has('quantidade') &&
+    !normHeaders.has('qtd')
+  ) {
+    return 'colaboradores';
+  }
+  if (normHeaders.has('cnpj') || normHeaders.has('razaosocial')) {
+    return 'fornecedores';
+  }
+  if (normHeaders.has('sku') || normHeaders.has('estoque') || normHeaders.has('minimo') || normHeaders.has('codigobarras')) {
+    return 'produtos';
+  }
+  return null;
+}
+
+export function normalizeOriginalJsonDatabase(parsed: unknown): Partial<WarehouseDB> | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const rootObj = parsed as Record<string, unknown>;
+  const container =
+    rootObj.data && typeof rootObj.data === 'object' && !Array.isArray(rootObj.data)
+      ? (rootObj.data as Record<string, unknown>)
+      : rootObj;
+
+  const pickArray = (keys: string[]): Record<string, unknown>[] | null => {
+    for (const k of keys) {
+      const val = container[k];
+      if (Array.isArray(val)) {
+        return val.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+      }
+    }
+    return null;
+  };
+
+  const rawProdutos = pickArray(['produtos', 'materiais', 'items', 'itens', 'estoque']);
+  const rawColabs = pickArray(['colaboradores', 'funcionarios', 'equipe', 'empregados']);
+  const rawForns = pickArray(['fornecedores', 'parceiros']);
+  const rawMovs = pickArray(['movimentacoes', 'movimentos', 'saidas', 'entregas', 'historico']);
+  const rawEmps = pickArray(['emprestimos', 'cautelas']);
+
+  if (!rawProdutos && !rawColabs && !rawForns && !rawMovs) return null;
+
+  const isAlreadyCanonical =
+    Array.isArray(container.produtos) &&
+    Array.isArray(container.colaboradores) &&
+    (container.produtos.length === 0 || 'sku' in (container.produtos[0] as object));
+
+  if (isAlreadyCanonical) {
+    return container as Partial<WarehouseDB>;
+  }
+
+  let built: WarehouseDB = {
+    produtos: [],
+    colaboradores: [],
+    fornecedores: [],
+    movimentacoes: [],
+    emprestimos: (rawEmps as unknown as Emprestimo[]) ?? [],
+    inventarios: Array.isArray(container.inventarios)
+      ? (container.inventarios as InventarioRegistro[])
+      : [],
+    auditLog: Array.isArray(container.auditLog) ? (container.auditLog as AuditEntry[]) : [],
+    categorias: Array.isArray(container.categorias)
+      ? (container.categorias as string[])
+      : ['Geral', 'EPIs', 'EPCs', 'Ferramentas', 'Escritório'],
+    setores: Array.isArray(container.setores)
+      ? (container.setores as string[])
+      : ['Manutenção', 'Produção', 'Logística', 'Administrativo'],
+    empresa:
+      container.empresa && typeof container.empresa === 'object'
+        ? {
+            nome: String((container.empresa as Record<string, unknown>).nome ?? ''),
+            cnpj: String((container.empresa as Record<string, unknown>).cnpj ?? ''),
+          }
+        : { nome: '', cnpj: '' },
+  };
+
+  if (rawProdutos) {
+    built = mergeImportedRows(built, 'produtos', mapImportedRows(rawProdutos, 'produtos'), true).db;
+  }
+  if (rawColabs) {
+    built = mergeImportedRows(
+      built,
+      'colaboradores',
+      mapImportedRows(rawColabs, 'colaboradores'),
+      true
+    ).db;
+  }
+  if (rawForns) {
+    built = mergeImportedRows(
+      built,
+      'fornecedores',
+      mapImportedRows(rawForns, 'fornecedores'),
+      true
+    ).db;
+  }
+  if (rawMovs) {
+    built = mergeImportedRows(
+      built,
+      'movimentacoes',
+      mapImportedRows(rawMovs, 'movimentacoes'),
+      true
+    ).db;
+  }
+
+  return built;
 }
 
 // --- CSV Exports ---
