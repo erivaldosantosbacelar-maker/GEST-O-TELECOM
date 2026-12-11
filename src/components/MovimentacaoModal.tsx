@@ -168,14 +168,16 @@ export function MovimentacaoModal({
             : item
         );
       }
+      const prodGroup = classifyMaterialReportGroup(prod);
+      const isCaGroup = prodGroup === 'epi' || prodGroup === 'epc';
       return [
         ...prev,
         {
           produtoId: prodId,
           quantidade: qtd,
           categoria: prod.categoria,
-          ca: getProdutoCA(prod),
-          validadeCa: getProdutoValidadeCA(prod),
+          ca: isCaGroup ? getProdutoCA(prod) : '',
+          validadeCa: isCaGroup ? getProdutoValidadeCA(prod) : '',
         },
       ];
     });
@@ -185,8 +187,28 @@ export function MovimentacaoModal({
     produtoId: string,
     patch: Partial<Pick<CartItem, 'ca' | 'validadeCa' | 'categoria'>>
   ) => {
+    const prod = prodMap.get(produtoId);
     setCart((prev) =>
-      prev.map((item) => (item.produtoId === produtoId ? { ...item, ...patch } : item))
+      prev.map((item) => {
+        if (item.produtoId !== produtoId) return item;
+        const nextCat = patch.categoria ?? item.categoria ?? prod?.categoria ?? '';
+        const nextGrp = prod
+          ? classifyMaterialReportGroup({ ...prod, categoria: nextCat })
+          : null;
+        const nextIsCa = nextGrp === 'epi' || nextGrp === 'epc';
+        if (patch.categoria !== undefined && !nextIsCa) {
+          return { ...item, ...patch, ca: '', validadeCa: '' };
+        }
+        if (patch.categoria !== undefined && nextIsCa && prod) {
+          return {
+            ...item,
+            ...patch,
+            ca: item.ca || getProdutoCA(prod),
+            validadeCa: item.validadeCa || getProdutoValidadeCA(prod),
+          };
+        }
+        return { ...item, ...patch };
+      })
     );
   };
 
@@ -507,7 +529,9 @@ export function MovimentacaoModal({
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 mt-1">
-                        PDF por categoria: EPI e EPC com CA e Validade do CA; Ferramental e demais materiais sem CA.
+                        {activeBreakdown.epi.length > 0 || activeBreakdown.epc.length > 0
+                          ? 'PDF por categoria: EPI e EPC com CA e Validade do CA; Ferramental e demais materiais sem CA.'
+                          : 'Comprovante PDF de ferramental e materiais com assinatura do colaborador (sem CA).'}
                       </p>
                     </button>
                   </div>
@@ -795,7 +819,11 @@ export function MovimentacaoModal({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-medium">
                       <tr>
-                        <th className="px-3.5 py-2.5">Material / CA (EPI e EPC)</th>
+                        <th className="px-3.5 py-2.5">
+                          {cartCategorySummary.epi > 0 || cartCategorySummary.epc > 0
+                            ? 'Material / CA (EPI e EPC)'
+                            : 'Material'}
+                        </th>
                         <th className="px-3 py-2.5">Categoria</th>
                         <th className="px-3 py-2.5 text-right">Qtd</th>
                         <th className="px-3 py-2.5 text-right">Saldo após</th>
@@ -878,7 +906,7 @@ export function MovimentacaoModal({
                                       categoria: e.target.value,
                                     })
                                   }
-                                  className={`px-2 py-1 text-xs font-semibold border border-slate-200 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 ${
+                                  className={`max-w-[140px] px-2 py-1 text-xs font-semibold border border-slate-200 rounded bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 ${
                                     grp === 'epi' || grp === 'epc'
                                       ? 'text-rose-700'
                                       : grp === 'ferramental'

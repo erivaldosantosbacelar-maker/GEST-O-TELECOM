@@ -755,16 +755,28 @@ test('applyBatchMovimentacao persists inline CA, Validade CA, and categoria edit
     assert.ok(movCsv.includes(';Categoria;CA;Validade do CA;Previsão Vencimento CA;'));
     assert.ok(movCsv.includes('"40512";"15/09/2028";"Vence'));
 
-    // Ferramental (with material validade) and demais materiais must NEVER emit CA or Validade do CA
+    // Ferramental-only CSV must OMIT CA / Validade CA columns completely
     const ferProd = res.db.produtos.find((p) => p.sku === 'FER-012')!;
     const ferCsv = buildProdutosCSV([ferProd]);
-    assert.ok(ferCsv.includes(`;"${formatDateOnly(ferProd.validade)}";"";"";"";`));
+    assert.ok(!ferCsv.includes('CA;Validade do CA'));
+    assert.ok(!ferCsv.includes('Previsão Vencimento CA'));
+    assert.ok(ferCsv.includes(`;"${formatDateOnly(ferProd.validade)}";"`));
     assert.ok(!ferCsv.includes('Vence em'));
+
+    // Mixed CSV keeps CA columns for EPI/EPC but leaves them blank for Ferramental/Geral
+    const mixedProdCsv = buildProdutosCSV([updatedBoot!, ferProd]);
+    assert.ok(mixedProdCsv.includes(';CA;Validade do CA;Previsão Vencimento CA;'));
+    assert.ok(mixedProdCsv.includes(`;"${formatDateOnly(ferProd.validade)}";"";"";"";`));
 
     const ferMov = res.db.movimentacoes.find((m) => m.produtoId === ferProd.id)!;
     const ferMovCsv = buildMovimentacoesCSV([ferMov], res.db);
-    assert.ok(ferMovCsv.includes(';"Ferramentas";"";"";"";'));
+    assert.ok(!ferMovCsv.includes('CA;Validade do CA'));
+    assert.ok(!ferMovCsv.includes('Previsão Vencimento CA'));
     assert.ok(!ferMovCsv.includes('Vence em'));
+
+    const mixedMovCsv = buildMovimentacoesCSV([...res.created, ferMov], res.db);
+    assert.ok(mixedMovCsv.includes(';Categoria;CA;Validade do CA;Previsão Vencimento CA;'));
+    assert.ok(mixedMovCsv.includes(';"Ferramentas";"";"";"";'));
   }
 });
 

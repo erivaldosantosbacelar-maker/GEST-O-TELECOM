@@ -300,12 +300,12 @@ export function MovimentacoesView({
                       </span>
                       {prod && (() => {
                         const grp = classifyMaterialReportGroup(prod);
-                        const caInfo = getCaComplianceStatus(prod);
                         const showCa = grp === 'epi' || grp === 'epc';
+                        const caInfo = showCa ? getCaComplianceStatus(prod) : null;
                         return (
                           <span className="text-xs font-mono text-slate-400 block mt-0.5">
                             {prod.sku} · {prod.categoria}
-                            {showCa && (
+                            {caInfo && (
                               <>
                                 {' · '}
                                 {caInfo.ca ? `CA ${caInfo.ca}` : 'Sem CA'}

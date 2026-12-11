@@ -247,27 +247,23 @@ export function classifyMaterialReportGroup(
 ): MaterialReportGroup | null {
   const cat = normalizeText(p.categoria);
   const sku = normalizeText(p.sku);
-  if (
-    /\bepis?\b/.test(cat) ||
-    cat.includes('protecao individual') ||
-    sku.startsWith('epi')
-  ) {
+  if (/\bepis?\b/.test(cat) || cat.includes('protecao individual')) {
     return 'epi';
   }
-  if (
-    /\bepcs?\b/.test(cat) ||
-    cat.includes('protecao coletiva') ||
-    sku.startsWith('epc')
-  ) {
+  if (/\bepcs?\b/.test(cat) || cat.includes('protecao coletiva')) {
     return 'epc';
   }
   if (
     cat.includes('ferrament') ||
     cat.includes('ferramental') ||
-    cat.includes('ferramentaria') ||
-    sku.startsWith('fer')
+    cat.includes('ferramentaria')
   ) {
     return 'ferramental';
+  }
+  if (!cat) {
+    if (sku.startsWith('epi')) return 'epi';
+    if (sku.startsWith('epc')) return 'epc';
+    if (sku.startsWith('fer')) return 'ferramental';
   }
   return null;
 }
@@ -305,6 +301,15 @@ export interface CaComplianceInfo {
   statusLabel: string;
   statusKind: 'ok' | 'vencendo' | 'vencido' | 'sem_ca' | 'sem_validade';
 }
+
+const NON_CA_COMPLIANCE: CaComplianceInfo = {
+  ca: '',
+  validadeCa: '',
+  diasRestantes: null,
+  previsaoLabel: '',
+  statusLabel: '-',
+  statusKind: 'sem_ca',
+};
 
 function formatPrevisaoVencimentoLabel(diasRestantes: number | null): string {
   if (diasRestantes === null) return 'Sem previsão';
@@ -473,7 +478,10 @@ export function buildMaterialReportByColaborador(
       statusLabel: 'Entregue',
       obs: m.obs || '-',
       motivo: m.motivo || 'ENTREGA',
-      caCompliance: getCaComplianceStatus(prod, nowMs),
+      caCompliance:
+        group === 'epi' || group === 'epc'
+          ? getCaComplianceStatus(prod, nowMs)
+          : NON_CA_COMPLIANCE,
     });
   }
 
@@ -509,7 +517,10 @@ export function buildMaterialReportByColaborador(
               ? emp.condicaoDevolucao.trim().toUpperCase()
               : 'DEVOLUÇÃO'
             : '',
-        caCompliance: getCaComplianceStatus(prod, nowMs),
+        caCompliance:
+          group === 'epi' || group === 'epc'
+            ? getCaComplianceStatus(prod, nowMs)
+            : NON_CA_COMPLIANCE,
       });
     }
   }
@@ -584,6 +595,8 @@ export function buildColaboradorLoadBreakdown(
     if (allowedMovIds && !allowedMovIds.has(m.id)) continue;
     const prod = prodMap.get(m.produtoId);
     if (!prod) continue;
+    const prodGroup = classifyMaterialReportGroup(prod);
+    const isCaProd = prodGroup === 'epi' || prodGroup === 'epc';
     pushEntry(prod, {
       id: m.id,
       dateIso: m.data,
@@ -598,7 +611,7 @@ export function buildColaboradorLoadBreakdown(
       statusLabel: 'Entregue',
       obs: m.obs || '-',
       motivo: m.motivo || 'ENTREGA',
-      caCompliance: getCaComplianceStatus(prod, nowMs),
+      caCompliance: isCaProd ? getCaComplianceStatus(prod, nowMs) : NON_CA_COMPLIANCE,
     });
   }
 
@@ -607,6 +620,8 @@ export function buildColaboradorLoadBreakdown(
       if (emp.colaboradorId !== colaboradorId) continue;
       const prod = prodMap.get(emp.produtoId);
       if (!prod) continue;
+      const prodGroup = classifyMaterialReportGroup(prod);
+      const isCaProd = prodGroup === 'epi' || prodGroup === 'epc';
       const atrasado = isEmprestimoAtrasado(emp, todayStr);
       const statusLabel =
         emp.status === 'Devolvido'
@@ -635,7 +650,7 @@ export function buildColaboradorLoadBreakdown(
               ? emp.condicaoDevolucao.trim().toUpperCase()
               : 'DEVOLUÇÃO'
             : '',
-        caCompliance: getCaComplianceStatus(prod, nowMs),
+        caCompliance: isCaProd ? getCaComplianceStatus(prod, nowMs) : NON_CA_COMPLIANCE,
       });
     }
   }
@@ -1138,12 +1153,18 @@ export function applyBatchMovimentacao(
     if (nextCat && !nextCategorias.includes(nextCat)) {
       nextCategorias.push(nextCat);
     }
+    const effectiveGroup = classifyMaterialReportGroup({ ...p, categoria: nextCat });
+    const allowCa = effectiveGroup === 'epi' || effectiveGroup === 'epc';
     return {
       ...p,
       estoque: Math.round(novoEstoque * 1000) / 1000,
       ...(meta?.categoria ? { categoria: nextCat } : {}),
-      ...(meta?.ca !== undefined ? { ca: meta.ca } : {}),
-      ...(meta?.validadeCa !== undefined ? { validadeCa: meta.validadeCa } : {}),
+      ...(allowCa
+        ? {
+            ...(meta?.ca !== undefined ? { ca: meta.ca } : {}),
+            ...(meta?.validadeCa !== undefined ? { validadeCa: meta.validadeCa } : {}),
+          }
+        : { ca: '', validadeCa: '' }),
     };
   });
 
@@ -2709,13 +2730,18 @@ function csvCell(val: unknown): string {
 }
 
 export function buildProdutosCSV(produtos: Produto[]): string {
-  const header =
-    'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Previsão Vencimento CA;Data de Cadastro';
+  const includeCaCols = produtos.some((p) => {
+    const grp = classifyMaterialReportGroup(p);
+    return grp === 'epi' || grp === 'epc';
+  });
+  const header = includeCaCols
+    ? 'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;CA;Validade do CA;Previsão Vencimento CA;Data de Cadastro'
+    : 'SKU;Código de Barras;Nome;Categoria;Unidade;Estoque Atual;Estoque Mínimo;Preço Unitário;Localização;Lote;Validade;Data de Cadastro';
   const lines = produtos.map((p) => {
     const grp = classifyMaterialReportGroup(p);
     const isEpiOrEpc = grp === 'epi' || grp === 'epc';
     const caInfo = isEpiOrEpc ? getCaComplianceStatus(p) : null;
-    return [
+    const baseCols = [
       csvCell(p.sku),
       csvCell(p.codigoBarras || ''),
       csvCell(p.nome),
@@ -2727,11 +2753,16 @@ export function buildProdutosCSV(produtos: Produto[]): string {
       csvCell(p.local || ''),
       csvCell(p.lote || ''),
       csvCell(formatDateOnly(p.validade)),
-      csvCell(isEpiOrEpc ? caInfo?.ca || '' : ''),
-      csvCell(isEpiOrEpc && caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
-      csvCell(isEpiOrEpc && caInfo?.validadeCa ? caInfo.previsaoLabel : ''),
-      csvCell(formatDateOnly(p.dataCadastro)),
-    ].join(';');
+    ];
+    if (includeCaCols) {
+      baseCols.push(
+        csvCell(isEpiOrEpc ? caInfo?.ca || '' : ''),
+        csvCell(isEpiOrEpc && caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
+        csvCell(isEpiOrEpc && caInfo?.validadeCa ? caInfo.previsaoLabel : '')
+      );
+    }
+    baseCols.push(csvCell(formatDateOnly(p.dataCadastro)));
+    return baseCols.join(';');
   });
   return '\uFEFF' + [header, ...lines].join('\n');
 }
@@ -2740,31 +2771,45 @@ export function buildMovimentacoesCSV(
   movs: Movimentacao[],
   db: Pick<WarehouseDB, 'produtos' | 'colaboradores' | 'fornecedores'>
 ): string {
-  const header =
-    'Data;Tipo;SKU;Material;Categoria;CA;Validade do CA;Previsão Vencimento CA;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
+  const prodMap = new Map(db.produtos.map((p) => [p.id, p]));
+  const includeCaCols = movs.some((m) => {
+    const prod = prodMap.get(m.produtoId);
+    const grp = prod ? classifyMaterialReportGroup(prod) : null;
+    return grp === 'epi' || grp === 'epc';
+  });
+  const header = includeCaCols
+    ? 'Data;Tipo;SKU;Material;Categoria;CA;Validade do CA;Previsão Vencimento CA;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação'
+    : 'Data;Tipo;SKU;Material;Categoria;Quantidade;Unidade;Colaborador;Setor;Fornecedor;Observação';
   const lines = movs.map((m) => {
-    const prod = db.produtos.find((p) => p.id === m.produtoId);
+    const prod = prodMap.get(m.produtoId);
     const col = db.colaboradores.find((c) => c.id === m.colaboradorId);
     const forn = db.fornecedores.find((f) => f.id === m.fornecedorId);
     const grp = prod ? classifyMaterialReportGroup(prod) : null;
     const isEpiOrEpc = grp === 'epi' || grp === 'epc';
     const caInfo = prod && isEpiOrEpc ? getCaComplianceStatus(prod) : null;
-    return [
+    const rowCols = [
       csvCell(formatDate(m.data)),
       csvCell(m.tipo),
       csvCell(prod ? prod.sku : '-'),
       csvCell(prod ? prod.nome : 'Material Removido'),
       csvCell(prod ? prod.categoria : '-'),
-      csvCell(caInfo?.ca || ''),
-      csvCell(caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
-      csvCell(caInfo?.validadeCa ? caInfo.previsaoLabel : ''),
+    ];
+    if (includeCaCols) {
+      rowCols.push(
+        csvCell(caInfo?.ca || ''),
+        csvCell(caInfo?.validadeCa ? formatDateOnly(caInfo.validadeCa) : ''),
+        csvCell(caInfo?.validadeCa ? caInfo.previsaoLabel : '')
+      );
+    }
+    rowCols.push(
       String(m.quantidade).replace('.', ','),
       csvCell(prod ? prod.unidade : ''),
       csvCell(col ? col.nome : '-'),
       csvCell(col ? col.setor : '-'),
       csvCell(forn ? forn.nome : '-'),
-      csvCell(m.obs || ''),
-    ].join(';');
+      csvCell(m.obs || '')
+    );
+    return rowCols.join(';');
   });
   return '\uFEFF' + [header, ...lines].join('\n');
 }
